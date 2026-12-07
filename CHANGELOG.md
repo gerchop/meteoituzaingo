@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.18.1 - Estado SMN con disponibilidad y cobertura independientes
+
+- Corrige la semÃ¡ntica de `/api/alerts`: una consulta oficial reciente ya no se presenta como desactualizada sÃ³lo porque el RSS parcial no permite acreditar cobertura completa.
+- Expone cobertura `verified` o `partial` de forma compatible, sin eliminar los campos anteriores ni agregar consultas D1.
+- El dashboard distingue fuente actualizada con cobertura parcial, informaciÃ³n realmente desactualizada y servicio indisponible; conserva alertas vigentes conocidas y el enlace oficial del SMN.
+- Backend `RC10-SMN-STATUS`, contrato API `1`, esquema compatible `0001-0021`; sin migraciones, fuentes, crons ni cambios de frecuencia.
+
 ## v1.18.0 - Plataforma pública consolidada y versionado permanente
 
 - Publica el dashboard validado con confort térmico corregido, disponibilidad coherente, pronósticos Meteored, alertas SMN V2 e históricos completos.
