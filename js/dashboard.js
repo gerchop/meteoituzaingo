@@ -56,6 +56,8 @@ function valor(id, contenido) { document.getElementById(id).textContent = conten
 function grados(numero) { return Number.isFinite(numero) ? `${Math.round(numero)}°` : "--"; }
 function textoPorDefecto(numero, sufijo) { return numero === null || numero === undefined ? `--${sufijo}` : `${numero}${sufijo}`; }
 function numeroValido(numero) { return Number.isFinite(numero); }
+function humedadValida(humedad) { return Number.isFinite(humedad) && humedad >= 0 && humedad <= 100; }
+function vientoValido(viento) { return Number.isFinite(viento) && viento >= 0; }
 function formatoAlerta(fecha) { return fecha ? new Intl.DateTimeFormat("es-AR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Argentina/Buenos_Aires" }).format(new Date(fecha)) : "No informado"; }
 function etiquetaSeveridadCap(severity) { return ({ Extreme: "Extrema", Severe: "Severa", Moderate: "Moderada", Minor: "Menor", Unknown: "No determinada" })[severity] || null; }
 function ayudaSeveridadCap() { return "La severidad CAP describe la intensidad del impacto indicada en el mensaje oficial. No equivale al nivel amarillo, naranja o rojo del Sistema de Alerta Temprana del SMN."; }
@@ -72,7 +74,14 @@ function actualizarFranjaAvisosActivos() {
   }));
   strip.hidden = notices.length === 0;
 }
-async function cargarAlertasSmn() { const box = document.getElementById("smnAlerts"); if (!box) return; try { const response = await fetch(SMN_ALERTS_URL); const data = await response.json(); if (!response.ok || !data.ok || !Array.isArray(data.alerts)) throw new Error(); activeNoticeState.smn = data.alerts.length > 0; actualizarFranjaAvisosActivos(); if (!data.alerts.length) { box.textContent = "✓ No hay alertas meteorológicas oficiales vigentes para Ituzaingó. Fuente: Servicio Meteorológico Nacional (SMN)."; return; } box.replaceChildren(...data.alerts.map((alert) => { const article = document.createElement("article"); const title = document.createElement("strong"); title.textContent = `ALERTA OFICIAL DEL SMN — ${alert.event}`; const severityLabel = etiquetaSeveridadCap(alert.severity); const severity = document.createElement("p"); if (severityLabel) { const label = document.createElement("strong"); label.textContent = "Severidad CAP: "; const value = document.createElement("span"); value.textContent = severityLabel; value.title = ayudaSeveridadCap(); value.setAttribute("aria-label", `Severidad CAP: ${severityLabel}. ${ayudaSeveridadCap()}`); severity.append(label, value); } const validity = document.createElement("p"); validity.textContent = `${alert.onset && Date.parse(alert.onset) > Date.now() ? "Vigente desde" : "Vigente hasta"}: ${formatoAlerta(alert.onset && Date.parse(alert.onset) > Date.now() ? alert.onset : alert.expires)}`; const description = document.createElement("p"); description.textContent = alert.description || alert.headline || "Alerta meteorológica oficial vigente."; article.append(title); if (severityLabel) article.append(severity); article.append(validity, description); if (alert.instructions) { const details = document.createElement("details"); const summary = document.createElement("summary"); summary.textContent = "Recomendaciones del SMN"; const instructions = document.createElement("p"); instructions.textContent = alert.instructions; details.append(summary, instructions); article.append(details); } const link = document.createElement("a"); link.href = alert.officialUrl; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = "Ver alerta oficial"; article.append(link); return article; })); } catch { activeNoticeState.smn = false; actualizarFranjaAvisosActivos(); box.textContent = "Información de alertas temporalmente no disponible."; } }
+﻿function estadoFuenteSmn(data) {
+  const status = ["available", "stale", "unavailable"].includes(data?.sourceStatus) ? data.sourceStatus : "unavailable";
+  if (status === "unavailable") return { status, message: "Informaci\u00f3n oficial del SMN temporalmente no disponible." };
+  if (status === "stale") return { status, message: "La informaci\u00f3n oficial del SMN est\u00e1 desactualizada; se muestran s\u00f3lo alertas a\u00fan vigentes conocidas." };
+  return { status, message: "\u2713 No hay alertas meteorol\u00f3gicas oficiales vigentes para Ituzaing\u00f3. Fuente: Servicio Meteorol\u00f3gico Nacional (SMN)." };
+}
+async function cargarAlertasSmn() { const box = document.getElementById("smnAlerts"); if (!box) return; try { const response = await fetch(SMN_ALERTS_URL); const data = await response.json(); if (!response.ok || !data.ok || !Array.isArray(data.alerts)) throw new Error(); const source = estadoFuenteSmn(data); activeNoticeState.smn = data.alerts.length > 0; actualizarFranjaAvisosActivos(); if (!data.alerts.length) { box.textContent = source.message; return; } const articles = data.alerts.map((alert) => { const article = document.createElement("article"); const title = document.createElement("strong"); title.textContent = "ALERTA OFICIAL DEL SMN \u2014 " + alert.event; const severityLabel = etiquetaSeveridadCap(alert.severity); const severity = document.createElement("p"); if (severityLabel) { const label = document.createElement("strong"); label.textContent = "Severidad CAP: "; const value = document.createElement("span"); value.textContent = severityLabel; value.title = ayudaSeveridadCap(); value.setAttribute("aria-label", `Severidad CAP: ${severityLabel}. ${ayudaSeveridadCap()}`); severity.append(label, value); } const validity = document.createElement("p"); validity.textContent = `${alert.onset && Date.parse(alert.onset) > Date.now() ? "Vigente desde" : "Vigente hasta"}: ${formatoAlerta(alert.onset && Date.parse(alert.onset) > Date.now() ? alert.onset : alert.expires)}`; const description = document.createElement("p"); description.textContent = alert.description || alert.headline || "Alerta meteorol\u00f3gica oficial vigente."; article.append(title); if (severityLabel) article.append(severity); article.append(validity, description); if (alert.instructions) { const details = document.createElement("details"); const summary = document.createElement("summary"); summary.textContent = "Recomendaciones del SMN"; const instructions = document.createElement("p"); instructions.textContent = alert.instructions; details.append(summary, instructions); article.append(details); } const link = document.createElement("a"); link.href = alert.officialUrl; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = "Ver alerta oficial"; article.append(link); return article; }); if (source.status !== "available") { const note = document.createElement("p"); note.className = "advisory-help"; note.textContent = source.message; articles.unshift(note); } box.replaceChildren(...articles); } catch { activeNoticeState.smn = false; actualizarFranjaAvisosActivos(); box.textContent = "Informaci\u00f3n de alertas temporalmente no disponible."; } }
+
 
 function textoAvisoCategoria(category) { return category === "attention" ? "Atención local" : "Información local"; }
 function formatoValorAviso(values) { return values && Number.isFinite(values.forecastMinimumC) ? `Mínima prevista: ${Math.round(values.forecastMinimumC)} °C` : "Pronóstico disponible"; }
@@ -172,7 +181,7 @@ async function cargarAvisosLocales() { const box = document.getElementById("loca
 
 /** Calcula el punto de rocío en °C mediante la aproximación de Magnus. */
 function puntoDeRocio(temperatura, humedad) {
-  if (!Number.isFinite(temperatura) || !Number.isFinite(humedad) || humedad <= 0) return null;
+  if (!Number.isFinite(temperatura) || !humedadValida(humedad) || humedad <= 0) return null;
   const a = 17.62;
   const b = 243.12;
   const gamma = (a * temperatura) / (b + temperatura) + Math.log(humedad / 100);
@@ -222,33 +231,108 @@ function estadoTiempo(obs) {
 
 /** Fórmulas locales: se muestran únicamente dentro de sus rangos meteorológicos de aplicación. */
 function indiceCalor(temperatura, humedad) {
-  if (!numeroValido(temperatura) || !numeroValido(humedad) || temperatura < 26.7 || humedad < 40) return null;
+  if (!numeroValido(temperatura) || !humedadValida(humedad) || temperatura < 26.7 || humedad < 40) return null;
   const fahrenheit = (temperatura * 9) / 5 + 32;
   const indiceF = -42.379 + 2.04901523 * fahrenheit + 10.14333127 * humedad - 0.22475541 * fahrenheit * humedad - 0.00683783 * fahrenheit ** 2 - 0.05481717 * humedad ** 2 + 0.00122874 * fahrenheit ** 2 * humedad + 0.00085282 * fahrenheit * humedad ** 2 - 0.00000199 * fahrenheit ** 2 * humedad ** 2;
   return (indiceF - 32) * 5 / 9;
 }
 
 function calcularWindChill(temperatura, viento) {
-  if (!numeroValido(temperatura) || !numeroValido(viento) || temperatura > 10 || viento <= 4.8) return null;
+  if (!numeroValido(temperatura) || !vientoValido(viento) || temperatura > 10 || viento <= 4.8) return null;
   return 13.12 + 0.6215 * temperatura - 11.37 * viento ** 0.16 + 0.3965 * temperatura * viento ** 0.16;
 }
 
 function humidex(temperatura, rocio) {
-  if (!numeroValido(temperatura) || !numeroValido(rocio)) return null;
+  if (!numeroValido(temperatura) || !numeroValido(rocio) || rocio > temperatura) return null;
   const vapor = 6.11 * Math.exp(5417.753 * (1 / 273.16 - 1 / (273.15 + rocio)));
-  return temperatura + (5 / 9) * (vapor - 10);
+  const resultado = temperatura + (5 / 9) * (vapor - 10);
+  return Number.isFinite(resultado) ? resultado : null;
 }
 
-function clasificarConfort(temperatura, humedad, indice, enfriamiento) {
-  if (numeroValido(indice) && indice >= 38) return "Muy caluroso";
-  if (numeroValido(indice) && indice >= 30) return "Caluroso";
-  if (numeroValido(enfriamiento) && enfriamiento <= 0) return "Frío";
-  if (numeroValido(temperatura) && temperatura <= 5) return "Frío";
-  if (numeroValido(temperatura) && temperatura <= 12) return "Fresco";
-  if (numeroValido(humedad) && humedad >= 85) return "Muy húmedo";
-  if (numeroValido(humedad) && humedad >= 70) return "Húmedo";
-  if (numeroValido(humedad) && humedad >= 60) return "Algo húmedo";
-  return "Confortable";
+const ESTADOS_CONFORT = {
+  unavailable: { label: "No disponible", severity: -1, icon: "fa-circle-info" },
+  undetermined: { label: "Confort no determinado", severity: 0, icon: "fa-circle-info" },
+  comfortable: { label: "Confortable", severity: 1, icon: "fa-face-smile" },
+  humid: { label: "Algo húmedo", severity: 2, icon: "fa-droplet" },
+  very_humid: { label: "Húmedo", severity: 3, icon: "fa-droplet" },
+  extremely_humid: { label: "Muy húmedo", severity: 4, icon: "fa-droplet" },
+  cool: { label: "Fresco", severity: 2, icon: "fa-temperature-low" },
+  cold: { label: "Frío", severity: 3, icon: "fa-snowflake" },
+  very_cold: { label: "Muy frío", severity: 4, icon: "fa-snowflake" },
+  intense_cold: { label: "Frío intenso", severity: 5, icon: "fa-snowflake" },
+  hot: { label: "Caluroso", severity: 3, icon: "fa-temperature-high" },
+  very_hot: { label: "Muy caluroso", severity: 4, icon: "fa-sun" },
+  dangerous_heat: { label: "Calor peligroso", severity: 5, icon: "fa-triangle-exclamation" },
+  extreme_heat: { label: "Calor extremo", severity: 6, icon: "fa-circle-exclamation" }
+};
+
+function estadoConfort(code, driver, value = null) { return { code, driver, value, ...ESTADOS_CONFORT[code] }; }
+function categoriaHumidex(valor) {
+  if (!numeroValido(valor) || valor < 30) return null;
+  if (valor < 40) return estadoConfort("hot", "humidex", valor);
+  if (valor < 46) return estadoConfort("very_hot", "humidex", valor);
+  if (valor < 54) return estadoConfort("dangerous_heat", "humidex", valor);
+  return estadoConfort("extreme_heat", "humidex", valor);
+}
+function proteccionTemperatura(temperatura) {
+  if (!numeroValido(temperatura) || temperatura < 30) return null;
+  return estadoConfort(temperatura < 35 ? "hot" : "very_hot", "temperature", temperatura);
+}
+function clasificarConfort({ temperatura, humedad, humidex: indiceHumidex, windChill }) {
+  if (!numeroValido(temperatura)) return estadoConfort("unavailable", "missing");
+  const porHumidex = categoriaHumidex(indiceHumidex);
+  const porTemperatura = proteccionTemperatura(temperatura);
+  if (porHumidex || porTemperatura) {
+    if (!porHumidex) return porTemperatura;
+    if (!porTemperatura) return porHumidex;
+    return porHumidex.severity >= porTemperatura.severity ? porHumidex : porTemperatura;
+  }
+  const efectiva = numeroValido(windChill) ? windChill : temperatura;
+  const driver = numeroValido(windChill) ? "windChill" : "temperature";
+  if (efectiva <= -10) return estadoConfort("intense_cold", driver, efectiva);
+  if (efectiva <= 0) return estadoConfort("very_cold", driver, efectiva);
+  if (efectiva <= 5) return estadoConfort("cold", driver, efectiva);
+  if (efectiva <= 12) return estadoConfort("cool", driver, efectiva);
+  if (!humedadValida(humedad)) return estadoConfort("undetermined", "humidity");
+  if (humedad >= 85) return estadoConfort("extremely_humid", "humidity", humedad);
+  if (humedad >= 70) return estadoConfort("very_humid", "humidity", humedad);
+  if (humedad >= 60) return estadoConfort("humid", "humidity", humedad);
+  return estadoConfort("comfortable", "combined");
+}
+
+function numeroSinCruzarUmbral(valor) { return Math.trunc(valor * 100) / 100; }
+function formatoIndice(valor) { return String(numeroSinCruzarUmbral(valor)).replace(".", ","); }
+function detalleConfort(resultado, valores) {
+  if (resultado.code === "unavailable") return "Temperatura no disponible";
+  if (resultado.code === "undetermined") return "Humedad no disponible";
+  const detalles = [];
+  if (resultado.driver === "humidex") detalles.push(`Humidex: ${formatoIndice(valores.humidex)}`);
+  else if (resultado.driver === "windChill") detalles.push(`Wind chill: ${formatoIndice(valores.windChill)} °C`);
+  else if (resultado.driver === "temperature") detalles.push(`Temperatura: ${formatoIndice(valores.temperatura)} °C`);
+  else if (resultado.driver === "humidity") detalles.push(`Humedad: ${Math.round(valores.humedad)} %`);
+  else detalles.push("Sin estrés térmico aparente");
+  if (!numeroValido(valores.humidex) && resultado.driver === "temperature" && valores.temperatura >= 30) detalles.push("Humidex no disponible");
+  if (numeroValido(valores.heatIndex)) detalles.push(`Índice de calor: ${formatoIndice(valores.heatIndex)} °C`);
+  return detalles.join(" · ");
+}
+
+const CLASES_CONFORT = Object.keys(ESTADOS_CONFORT).map(function (code) { return `comfort-${code.replaceAll("_", "-")}`; });
+function presentarConfort(resultado, detalle, desactualizado = false) {
+  const tarjeta = document.querySelector(".comfort-card");
+  const icono = document.getElementById("cComfortIcon");
+  if (tarjeta) { tarjeta.classList.remove(...CLASES_CONFORT, "comfort-stale"); tarjeta.classList.add(`comfort-${resultado.code.replaceAll("_", "-")}`); if (desactualizado) tarjeta.classList.add("comfort-stale"); }
+  if (icono) icono.className = `fa-solid ${resultado.icon} card-icon`;
+  valor("cComfort", resultado.label);
+  valor("cComfortDetail", `${detalle}${desactualizado ? " · Datos desactualizados" : ""}`);
+}
+function marcarConfortDesactualizado() {
+  const detalle = document.getElementById("cComfortDetail").textContent.replace(/ · Datos desactualizados$/, "");
+  document.querySelector(".comfort-card")?.classList.add("comfort-stale");
+  valor("cComfortDetail", `${detalle} · Datos desactualizados`);
+}
+function mostrarConfortNoDisponible(mensaje) {
+  presentarConfort(estadoConfort("unavailable", "missing"), mensaje);
+  valor("cST", "--"); valor("cSTDetail", "Sensación térmica no disponible");
 }
 
 function intensidadLluvia(tasa) {
@@ -327,12 +411,13 @@ function mostrarCondicionesDestacadas(obs, tendenciaPresion) {
 function mostrarClima(obs) {
   const metric = obs.metric;
   const estado = estadoTiempo(obs);
-  const rocio = Number.isFinite(metric.dewpt) ? metric.dewpt : puntoDeRocio(metric.temp, obs.humidity);
+  const rocio = Number.isFinite(metric.dewpt) && metric.dewpt <= metric.temp ? metric.dewpt : puntoDeRocio(metric.temp, obs.humidity);
   const calor = indiceCalor(metric.temp, obs.humidity);
-  const enfriamiento = Number.isFinite(metric.windChill) ? metric.windChill : calcularWindChill(metric.temp, metric.windSpeed);
-  const sensacion = Number.isFinite(metric.windChill) ? metric.windChill : Number.isFinite(metric.heatIndex) ? metric.heatIndex : Number.isFinite(calor) ? calor : metric.temp;
+  const enfriamiento = calcularWindChill(metric.temp, metric.windSpeed);
+  const sensacion = Number.isFinite(enfriamiento) ? enfriamiento : Number.isFinite(calor) ? calor : Number.isFinite(metric.feelsLike) ? metric.feelsLike : metric.temp;
+  const origenSensacion = Number.isFinite(enfriamiento) ? "Wind chill calculado" : Number.isFinite(calor) ? "Índice de calor calculado" : Number.isFinite(metric.feelsLike) ? "Sensación informada por la fuente" : "Temperatura observada";
   const indiceHumidex = humidex(metric.temp, rocio);
-  const confort = clasificarConfort(metric.temp, obs.humidity, calor, enfriamiento);
+  const confort = clasificarConfort({ temperatura: metric.temp, humedad: obs.humidity, humidex: indiceHumidex, windChill: enfriamiento });
   document.querySelector(".temp").textContent = grados(metric.temp);
   document.querySelector(".status").textContent = estado.texto;
   document.getElementById("statusIcon").className = `fa-solid ${estado.icono}`;
@@ -342,14 +427,9 @@ function mostrarClima(obs) {
   valor("cDireccion", Number.isFinite(obs.winddir) ? `${direccion(obs.winddir)} · ${Math.round(obs.winddir)}°` : "--"); valor("cRafagas", Number.isFinite(metric.windGust) ? `${metric.windGust} km/h` : "--");
   const acumulado = Number.isFinite(metric.precipTotal) ? `${metric.precipTotal} mm acum.` : "Acumulado no informado";
   valor("cLluvia", Number.isFinite(metric.precipRate) ? `${intensidadLluvia(metric.precipRate)} · ${metric.precipRate} mm/h · ${acumulado}` : acumulado);
-  valor("cST", grados(sensacion)); valor("cPresion", Number.isFinite(metric.pressure) ? `${metric.pressure} hPa` : "--");
+  valor("cST", grados(sensacion)); valor("cSTDetail", origenSensacion); valor("cPresion", Number.isFinite(metric.pressure) ? `${metric.pressure} hPa` : "--");
   valor("cRocio", grados(rocio));
-  valor("cComfort", confort);
-  const detallesConfort = [];
-  if (Number.isFinite(indiceHumidex) && indiceHumidex >= 20) detallesConfort.push(`Humidex ${Math.round(indiceHumidex)}`);
-  if (Number.isFinite(calor)) detallesConfort.push(`Índice de calor ${Math.round(calor)}°`);
-  if (Number.isFinite(enfriamiento) && metric.temp <= 10 && metric.windSpeed > 4.8) detallesConfort.push(`Wind chill ${Math.round(enfriamiento)}°`);
-  valor("cComfortDetail", detallesConfort.join(" · ") || "Indicador orientativo");
+  presentarConfort(confort, detalleConfort(confort, { temperatura: metric.temp, humedad: obs.humidity, humidex: indiceHumidex, heatIndex: calor, windChill: enfriamiento }));
   actualizarTendenciasYDestacados(obs, guardarObservacionLocal(obs));
   valor("actualizacion", `Actualizado: ${DateTime.formatDateTime(obs.obsTimeLocal || obs.obsTimeUtc)}`);
 }
@@ -778,19 +858,27 @@ async function cargarResumenDiario() {
   try { mostrarResumenDiario(await HistoryApi.fetchDailySummary()); } catch (error) { console.error("No se pudo cargar el resumen diario:", error); status.textContent = "Resumen diario temporalmente no disponible."; document.getElementById("dailySummaryCards").hidden = true; document.getElementById("dailySummaryCoverage").hidden = true; document.getElementById("dailySummaryNarrative").hidden = true; document.getElementById("dailySummaryComparison").hidden = true; }
 }
 
-async function cargarClima() {
-  try {
-    const respuesta = await fetch(CURRENT_URL); if (!respuesta.ok) throw new Error(`Error HTTP ${respuesta.status}`);
-    const data = await respuesta.json(); const observation = data && (data.observation || data.data); const obs = observation ? { metric: { temp: observation.temperature, windChill: observation.feelsLike, heatIndex: observation.feelsLike, pressure: observation.pressure, windSpeed: observation.windSpeed, windGust: observation.windGust, precipRate: observation.precipRate, precipTotal: observation.precipTotal, dewpt: observation.dewPoint }, humidity: observation.humidity, winddir: observation.windDirectionDegrees, wxPhraseMedium: observation.weatherCondition, obsTimeUtc: observation.observedAt } : null;
-    if (!obs || !obs.metric) throw new Error("La API no devolvió una observación válida");
-    mostrarClima(obs); if (data.sourceStatus === "stale") valor("actualizacion", `Última observación: ${DateTime.formatDateTime(observation.observedAt)} · datos sin actualizar`);
-  } catch (error) {
-    console.error("No se pudo cargar el clima:", error);
-    document.querySelector(".status").textContent = "Datos no disponibles";
-    document.getElementById("statusIcon").className = "fa-solid fa-triangle-exclamation";
-    valor("actualizacion", "No se pudo actualizar la información");
-  }
+function actualizarIndicadorDisponibilidad(status) {
+  const indicador = document.getElementById("weatherAvailability");
+  const texto = document.getElementById("weatherAvailabilityText");
+  if (!indicador || !texto) return;
+  const estado = status === "available" ? "live" : status === "stale" ? "stale" : "unavailable";
+  const etiqueta = estado === "live" ? "En vivo" : estado === "stale" ? "Desactualizado" : "No disponible";
+  indicador.classList.remove("availability-live", "availability-stale", "availability-unavailable");
+  indicador.classList.add(`availability-${estado}`);
+  texto.textContent = etiqueta;
 }
+
+﻿function mostrarDisponibilidadMeteorologica(status, observedAt = null) {
+  const label = document.querySelector(".status"); const icon = document.getElementById("statusIcon");
+  actualizarIndicadorDisponibilidad(status);
+  if (status === "available") return;
+  if (status === "stale") { label.textContent = "Datos desactualizados"; icon.className = "fa-solid fa-triangle-exclamation"; valor("actualizacion", `\u00daltima observaci\u00f3n: ${DateTime.formatDateTime(observedAt)} \u00b7 datos hist\u00f3ricos sin actualizar`); return; }
+  if (status === "unavailable") { label.textContent = "Sin datos meteorol\u00f3gicos"; icon.className = "fa-solid fa-triangle-exclamation"; valor("actualizacion", "No hay observaciones meteorol\u00f3gicas disponibles"); return; }
+  label.textContent = "Datos no disponibles"; icon.className = "fa-solid fa-triangle-exclamation"; valor("actualizacion", "No se pudo actualizar la informaci\u00f3n");
+}
+async function cargarClima() { try { const respuesta = await fetch(CURRENT_URL); if (!respuesta.ok) throw new Error(`Error HTTP ${respuesta.status}`); const data = await respuesta.json(); const observation = data && (data.observation || data.data); if (!observation || data.sourceStatus === "unavailable") { mostrarConfortNoDisponible("Sin observación meteorológica"); mostrarDisponibilidadMeteorologica("unavailable"); return; } const obs = { metric: { temp: observation.temperature, feelsLike: observation.feelsLike, pressure: observation.pressure, windSpeed: observation.windSpeed, windGust: observation.windGust, precipRate: observation.precipRate, precipTotal: observation.precipTotal, dewpt: observation.dewPoint }, humidity: observation.humidity, winddir: observation.windDirectionDegrees, wxPhraseMedium: observation.weatherCondition, obsTimeUtc: observation.observedAt }; mostrarClima(obs); if (data.sourceStatus === "stale") { marcarConfortDesactualizado(); mostrarDisponibilidadMeteorologica("stale", observation.observedAt); } else mostrarDisponibilidadMeteorologica("available", observation.observedAt); } catch (error) { console.error("No se pudo cargar el clima:", error); mostrarConfortNoDisponible("No se pudo actualizar la información"); mostrarDisponibilidadMeteorologica("error"); } }
+
 
 cargarClima(); cargarPronosticos(); iniciarImagenesExternas(); iniciarSatelite(); iniciarHistoricos(); cargarResumenDiario(); cargarAlertasSmn(); cargarAvisosLocales();
 setInterval(cargarClima, CONFIG.observacionesMs);

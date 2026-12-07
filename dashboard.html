@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css">
-  <link rel="stylesheet" href="css/dashboard.css">
+  <link rel="stylesheet" href="css/dashboard.css?v=1.18.0">
   <script type="application/ld+json">
   {"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://gerchop.github.io/meteoituzaingo/#website","name":"Meteo Ituzaingó","url":"https://gerchop.github.io/meteoituzaingo/dashboard.html","description":"Información meteorológica local para Ituzaingó, Buenos Aires.","inLanguage":"es-AR"},{"@type":"WebPage","@id":"https://gerchop.github.io/meteoituzaingo/dashboard.html#webpage","url":"https://gerchop.github.io/meteoituzaingo/dashboard.html","name":"Clima en Ituzaingó | Tiempo actual, pronóstico y radar","description":"Tiempo actual, pronóstico, radar, satélite e históricos meteorológicos de Ituzaingó, Buenos Aires.","inLanguage":"es-AR","isPartOf":{"@id":"https://gerchop.github.io/meteoituzaingo/#website"}}]}
   </script>
@@ -73,7 +73,7 @@
           <p class="eyebrow">Observación actual</p>
           <h2 id="conditions-title">Condiciones en este momento</h2>
         </div>
-        <span class="live-indicator"><i class="fa-solid fa-circle" aria-hidden="true"></i> En vivo</span>
+        <span id="weatherAvailability" class="live-indicator availability-live"><i class="fa-solid fa-circle" aria-hidden="true"></i><span id="weatherAvailabilityText">En vivo</span></span>
       </div>
 
       <div class="cards">
@@ -83,16 +83,17 @@
         <article class="card"><i class="fa-solid fa-compass card-icon" aria-hidden="true"></i><h3>Dirección</h3><span id="cDireccion">--</span></article>
         <article class="card"><i class="fa-solid fa-wind card-icon" aria-hidden="true"></i><h3>Ráfagas</h3><span id="cRafagas">--</span></article>
         <article class="card"><i class="fa-solid fa-cloud-rain card-icon" aria-hidden="true"></i><h3>Precipitación</h3><span id="cLluvia">--</span></article>
-        <article class="card"><i class="fa-solid fa-person-rays card-icon" aria-hidden="true"></i><h3>Sensación térmica</h3><span id="cST">--</span></article>
+        <article class="card"><i class="fa-solid fa-person-rays card-icon" aria-hidden="true"></i><h3>Sensación térmica</h3><span id="cST">--</span><small id="cSTDetail">Indicador orientativo</small></article>
         <article class="card"><i class="fa-solid fa-gauge-high card-icon" aria-hidden="true"></i><h3>Presión</h3><span id="cPresion">--</span></article>
         <article class="card"><i class="fa-solid fa-droplet card-icon" aria-hidden="true"></i><h3>Punto de rocío</h3><span id="cRocio">--</span></article>
-        <article class="card comfort-card"><i class="fa-solid fa-face-smile card-icon" aria-hidden="true"></i><h3>Confort</h3><span id="cComfort">--</span><small id="cComfortDetail">Indicador orientativo</small></article>
+        <article class="card comfort-card comfort-unavailable"><i id="cComfortIcon" class="fa-solid fa-circle-info card-icon" aria-hidden="true"></i><h3>Confort</h3><span id="cComfort">--</span><small id="cComfortDetail">Indicador orientativo</small></article>
       </div>
     </section>
 
     <section class="conditions" aria-labelledby="alerts-title">
       <div class="section-heading"><div><p class="eyebrow">Fuente externa oficial</p><h2 id="alerts-title">Alertas oficiales SMN</h2></div></div>
       <div id="smnAlerts" class="history-status" aria-live="polite">Consultando alertas oficiales…</div>
+      <p class="advisory-help"><a href="https://www.smn.gob.ar/alertas" target="_blank" rel="noopener noreferrer">Consultar alertas oficiales en el SMN</a></p>
     </section>
 
     <section class="conditions advisories-section" aria-labelledby="advisories-title">
@@ -162,11 +163,13 @@
     <p><strong>Meteo Ituzaingó</strong> · Datos locales, pronóstico e históricos para Ituzaingó, Buenos Aires.</p>
     <nav aria-label="Navegación secundaria"><a href="dashboard.html">Inicio</a><a href="historicos.html">Históricos</a></nav>
     <p class="site-sources">Fuentes: Weather.com, Meteored, ClimaSurGBA, CONAE y registros propios mediante Cloudflare.</p>
+    <button class="site-version" type="button" data-version-trigger>Meteo Ituzaingó · Versión 1.18.0</button>
   </footer>
   <script src="js/history-config.js" defer></script>
   <script src="js/datetime-utils.js" defer></script>
   <script src="js/history-api.js" defer></script>
-  <script src="js/dashboard.js?v=1.16.2" defer></script>
+  <script src="js/version.js?v=1.18.0" defer></script>
+  <script src="js/dashboard.js?v=1.18.0" defer></script>
   <script src="js/analytics-config.js" defer></script>
   <script src="js/analytics.js" defer></script>
 </body>

@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.18.0 - Plataforma pública consolidada y versionado permanente
+
+- Publica el dashboard validado con confort térmico corregido, disponibilidad coherente, pronósticos Meteored, alertas SMN V2 e históricos completos.
+- Incorpora versionado visible y accesible del producto y frontend; el detalle consulta bajo demanda la versión real del backend mediante `/api/version`.
+- Mantiene las APIs meteorológicas, frecuencias de actualización, proveedores, crons y costos operativos existentes. No se añaden consultas recurrentes ni publicidad.
+- Backend compatible: RC9-VERSIONING, contrato API `1`, esquema compatible hasta `0021`.
+- Limitación conocida: la cobertura SMN permanece `unverified` cuando el índice oficial parcial no permite acreditar ausencia completa de alertas.
+
 ## v1.16.6 - Local thunderstorm advisory temporal fix
 
 - Los Avisos Locales de Tormentas normalizan los intervalos Meteored con su inicio real (`end - 1 h` cuando no existe `start`) y agrupan los slots 34/35 en episodios contiguos, sin unir huecos ni cortar un episodio al cruzar medianoche.
