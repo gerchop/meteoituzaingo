@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.19.0 - Notificaciones operativas EMA
+
+- Activa en `RC11-EMA` las notificaciones por correo para incidentes EMA nuevos, después de validar un único envío real y limpiar de forma controlada el outbox histórico.
+- Conserva captura, incremental, P1-C7, SMN V2, Meteored, Social, APIs, bindings, secretos y los cuatro crons existentes; no incorpora migraciones ni cambios de esquema.
+- Mantiene envío acotado, idempotencia, ownership y presupuesto del outbox; no reenvía eventos históricos y el plan Resend continúa siendo gratuito.
+
 ## v1.18.1 - Estado SMN con disponibilidad y cobertura independientes
 
 - Corrige la semÃ¡ntica de `/api/alerts`: una consulta oficial reciente ya no se presenta como desactualizada sÃ³lo porque el RSS parcial no permite acreditar cobertura completa.
