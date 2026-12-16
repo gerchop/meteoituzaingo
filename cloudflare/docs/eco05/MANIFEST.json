@@ -1,0 +1,37 @@
+{
+  "candidate": "RC12-ECO05",
+  "backendVersion": "1.19.1",
+  "productVersion": "1.19.0",
+  "baseCommit": "67d54f3c3e2bfe53466ba654cb1729c0f4dea6b2",
+  "schemaCompatibility": "0001-0023",
+  "migrationsAdded": 0,
+  "bundleSha256": "76548BDB3521344A768128B9B39B340F76788F5BB7A05E40CB373C82F5E64E9A",
+  "statisticsTelemetrySampling": "100% temporary through ECO-06; cache hits emit no D1 event",
+  "deployedWorkerVersion": "b3d5403d-fecc-4293-92b4-6ef753c27887",
+  "deployedAtUtc": "2026-12-16T18:01:47.285Z",
+  "deployedAtArt": "2026-12-16T15:01:47.285-03:00",
+  "productionValidation": {
+    "statisticsClosedMonth": "HTTP 200; rollup; 31 certified days; 1 query; 141 rows read; 0 rows written",
+    "statisticsComparison": "rollup; 30 certified days; 1 query; 169 rows read; 0 rows written",
+    "captureAndIncremental": "16052 canonical and rollup observations; cursor 2026-12-16T18:59:49.000Z",
+    "ema": "FRESH/OK",
+    "smn": "Cron outcome OK; pre-existing origin cooldown/http_429 remains and alerts source is stale",
+    "publicApis": "HTTP 200"
+  },
+  "eco06PrimaryWindowUtc": "2026-12-17T00:00:00Z/2026-12-18T00:00:00Z",
+  "eco06PrimaryWindowArt": "2026-12-16T21:00:00-03:00/2026-12-17T21:00:00-03:00",
+  "productionRollbackVersion": "56f55e7b-5a00-4309-8f91-5471660d6af4",
+  "independentRecoveryVersion": "b093a335-ffdc-4f00-ab4c-d3b449474aa8",
+  "tests": {
+    "focusedEquivalence": "PASS",
+    "scale30To1095Days": "PASS",
+    "cacheContracts": "PASS",
+    "apiContracts": "PASS",
+    "telemetry": "PASS",
+    "backendSuite": "PASS_AFTER_LOCAL_DEPENDENCY_LINK",
+    "syntax": "PASS",
+    "diffCheck": "PASS_WITH_LINE_ENDING_WARNING",
+    "wranglerDryRun": "PASS"
+  },
+  "knownTestIncident": "The first backend-suite attempt stopped because the isolated worktree had no local wrangler package. No test assertion failed. Existing dependencies were linked without installation and the complete suite then passed."
+}

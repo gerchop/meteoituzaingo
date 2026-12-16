@@ -6,6 +6,7 @@ import { alertsResponse, ingestSmnAlerts } from "./smn-alerts.js";
 import { ingestSmnV2 } from "./smn-v2-ingestion.js";
 import { selectSmnIngestor } from "./smn-v2-dispatch.js";
 import { certifiedDailySummary } from "./certified-daily-summary.js";
+import { exactCertifiedStatistics } from "./certified-statistics.js";
 import { weatherHistoryInfo, weatherHistoryMonths } from "./weather-history-info.js";
 import { withSampledD1 } from "./d1-metrics.js";
 import { quotaDecision, quotaMode, quotaObserver, runtimeQuotaState } from "./quota-protection.js";
@@ -306,7 +307,7 @@ async function mixedStatisticDaily(database,start,end) {
   if(Math.random()<0.01 && result.meta)console.log('[d1-meter]',JSON.stringify({component:'api',operation:'statistics-daily-evidence-query',queries:1,mode:fallbacks.length?'mixed':'rollup',certifiedDays,fallbackSegments:fallbacks.length,rowsRead:result.meta.rows_read??null,rowsWritten:result.meta.rows_written??null,sampleRate:0.01}));
   return days;
 }
-async function statisticData(database, range) {
+async function canonicalStatisticData(database, range) {
   const aggregatePromise = database.prepare(`SELECT COUNT(*) AS observations, MIN(observed_at) AS first_observation, MAX(observed_at) AS last_observation,
     AVG(CASE WHEN temperature BETWEEN -90 AND 70 THEN temperature END) AS temperature_avg, MIN(CASE WHEN temperature BETWEEN -90 AND 70 THEN temperature END) AS temperature_min, MAX(CASE WHEN temperature BETWEEN -90 AND 70 THEN temperature END) AS temperature_max,
     AVG(CASE WHEN humidity BETWEEN 0 AND 100 THEN humidity END) AS humidity_avg, MIN(CASE WHEN humidity BETWEEN 0 AND 100 THEN humidity END) AS humidity_min, MAX(CASE WHEN humidity BETWEEN 0 AND 100 THEN humidity END) AS humidity_max,
@@ -338,6 +339,13 @@ async function statisticData(database, range) {
     daily
   };
 }
+async function statisticData(database, range, context={}) {
+  const started=Date.now();const execution={};
+  const optimized=await exactCertifiedStatistics(database,range.start,range.end,{execution});
+  const data=optimized??await canonicalStatisticData(database,range);
+  console.log('[d1-meter]',JSON.stringify({component:'api',endpoint:'/api/statistics',period:context.period??'unknown',range:range.label,comparison:Boolean(context.comparison),operation:'statistics-certified',mode:execution.mode??'canonical',certifiedDays:execution.certifiedDays??0,canonicalSegments:execution.canonicalSegments??1,queries:execution.queries??null,rowsRead:execution.rowsRead??null,rowsWritten:execution.rowsWritten??null,measurement:execution.measurement??'unknown',fallbackReason:execution.fallbackReason??(optimized?'none':'certified_source_unavailable'),durationMs:Date.now()-started,sampleRate:1,temporaryFullSampling:'ECO-06'}));
+  return data;
+}
 async function statisticsInfo(database) {
   const info = await weatherHistoryInfo(database);
   if (!info || !info.total_observations) return null;
@@ -368,9 +376,9 @@ async function getStatistics(request, env, url) {
   if (!info || !info.total_observations) return jsonResponse(request, env, { ok: true, data: null });
   const range = rangeForStatistic(period, value, info);
   if (!range) return badRequest(request, env, "Período estadístico inválido.");
-  const data = await statisticData(env.HISTORY_DB, range);
+  const data = await statisticData(env.HISTORY_DB, range,{period});
   const previousRange = previousStatisticRange(period, value, range);
-  const previous = previousRange ? await statisticData(env.HISTORY_DB, previousRange) : null;
+  const previous = previousRange ? await statisticData(env.HISTORY_DB, previousRange,{period,comparison:true}) : null;
   const sufficient = Boolean(data && previous && data.coverage.percentage >= STATISTICS_COVERAGE_PARTIAL && previous.coverage.percentage >= STATISTICS_COVERAGE_PARTIAL);
   return jsonResponse(request, env, { ok: true, timezone: ARGENTINA_TIME_ZONE, period, value: range.label, range, data, comparison: previousRange ? { value: previousRange.label, sameElapsed: range.partial, data: previous, sufficient } : null });
 }
