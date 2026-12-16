@@ -5,3 +5,7 @@ cloudflare/.env
 cloudflare/.env.*
 !cloudflare/.env.example
 node_modules/
+
+# Local isolated workspaces and generated artifacts preserved externally.
+/.codex-work/
+/.worktrees/
