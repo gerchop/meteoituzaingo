@@ -1,0 +1,13 @@
+const token=process.env.CLOUDFLARE_API_TOKEN;
+if(!token)throw new Error("CLOUDFLARE_API_TOKEN unavailable");
+const account="4ff749f9a83b02a9f6bb438216fefed9",database="7cec06bd-da5d-4f6d-b04a-10df0e995579";
+const today=new Date().toISOString().slice(0,10),start=process.argv[2]||today,end=process.argv[3]||today;
+if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!/^\d{4}-\d{2}-\d{2}$/.test(end)||start>end)throw new Error("Expected YYYY-MM-DD range");
+const query=`query($accountTag:string!,$start:Date,$end:Date,$databaseId:string){viewer{accounts(filter:{accountTag:$accountTag}){d1AnalyticsAdaptiveGroups(limit:10000,filter:{date_geq:$start,date_leq:$end,databaseId:$databaseId},orderBy:[date_ASC]){sum{readQueries writeQueries rowsRead rowsWritten}dimensions{date databaseId}}}}}`;
+const variables={accountTag:account,start,end,databaseId:database};
+const response=await fetch("https://api.cloudflare.com/client/v4/graphql",{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},body:JSON.stringify({query,variables}),signal:AbortSignal.timeout(30_000)});
+if(!response.ok)throw new Error(`Analytics HTTP ${response.status}`);
+const body=await response.json();if(body.errors?.length)throw new Error(`Analytics error: ${body.errors.map(item=>item.message).join("; ")}`);
+const groups=body.data?.viewer?.accounts?.[0]?.d1AnalyticsAdaptiveGroups;if(!Array.isArray(groups))throw new Error("D1 analytics unavailable");
+const days=groups.map(item=>({date:item.dimensions.date,rowsRead:Number(item.sum?.rowsRead||0),rowsWritten:Number(item.sum?.rowsWritten||0),readQueries:Number(item.sum?.readQueries||0),writeQueries:Number(item.sum?.writeQueries||0)}));
+console.log(JSON.stringify({source:"cloudflare_graphql_d1",databaseId:database,requested:{start,end},measuredAt:new Date().toISOString(),days,limitations:{errors:"not exported by d1AnalyticsAdaptiveGroups",workerRequests:"requires a separate Workers dataset",storage:"requires d1StorageAdaptiveGroups"}}));

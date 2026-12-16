@@ -1,0 +1,55 @@
+{
+  "release": "RC5-D1",
+  "createdAt": "2026-12-01",
+  "baseRelease": "RC4-EMA",
+  "baseBundleSha256": "D1D97B0A490FEEF0C941CD224FA95A20D3A26E0E3FFBB19E61EC949D8D12DD34",
+  "baseManifestSha256": "1F9530D23D0BD5B577D8633841C41E7EC0FB2E6B2FA3452316ABAF5CC6D21258",
+  "productionReferenceVersion": "94bc6930-f45a-4c6a-929c-3473b1e9285c",
+  "d1DatabaseId": "7cec06bd-da5d-4f6d-b04a-10df0e995579",
+  "migrations": "0001-0018 preserved; additive 0019 local and unapplied",
+  "bundle": {
+    "path": "cloudflare/dist/index.js",
+    "sha256": "15500317E9B913E74EBF3EE529F30870EF381371D73680DA4358897A01C919AB",
+    "bytes": 312395,
+    "dryRunUploadKiB": 305.07,
+    "dryRunGzipKiB": 66.59
+  },
+  "configuration": {
+    "worker": "meteoituzaingo-history",
+    "d1Binding": "HISTORY_DB",
+    "emaEmailNotificationsEnabled": false,
+    "cronsUnchanged": true
+  },
+  "optimizations": {
+    "incrementalCursorRangeSearch": true,
+    "explicitRollupProjection": true,
+    "exactExtremeTimestampLookup": true,
+    "temperatureObservedAtIndex": true,
+    "publicCacheApi": true,
+    "sameIsolateMissCoalescing": true
+    ,"temporalFreshnessRevalidation": true
+    ,"privateResponseBypass": true
+    ,"cacheFailureIsolation": true
+  },
+  "validations": {
+    "npmTest": "PASS",
+    "hito5": "PASS",
+    "smnTransition": "PASS",
+    "p1c7": "PASS",
+    "migration0019LocalWrangler": "PASS",
+    "nodeCheck": "PASS",
+    "gitDiffCheck": "PASS_WITH_LINE_ENDING_WARNINGS",
+    "wranglerDryRun": "PASS",
+    "remoteD1Sql": false,
+    "productionMutation": false,
+    "realProviderRequests": false
+  },
+  "exclusions": [
+    "node_modules",
+    "frontend pending publication",
+    "credentials and secrets",
+    "production backups",
+    "CAP snapshots",
+    "temporary caches"
+  ]
+}
