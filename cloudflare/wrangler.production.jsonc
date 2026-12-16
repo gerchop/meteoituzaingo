@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "meteoituzaingo-history",
+  "main": "dist/index.js",
+  "compatibility_date": "2026-08-18",
+  "workers_dev": true,
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
+  "vars": {
+    "WEATHER_STATION_ID": "IITUZAIN9",
+    "ALLOWED_ORIGINS": "https://gerchop.github.io",
+    "METEORED_LOCATION_HASH": "02fb9feb8e7f9462733d7279a5479236",
+    "ROLLUP_AUTO_INCREMENTAL_ENABLED": "true",
+    "ROLLUP_AUTO_CERTIFICATION_ENABLED": "false",
+    "ROLLUP_AUTO_CAPTURE_CHAINED_CERTIFICATION_ENABLED": "false",
+    "ROLLUP_AUTO_CLOSED_CERTIFICATION_ENABLED": "true",
+    "ROLLUP_EXTRAORDINARY_CERTIFICATION_ENABLED": "true",
+    "D1_QUOTA_PROTECTION_MODE": "observe",
+    "EMA_EMAIL_NOTIFICATIONS_ENABLED": "false",
+    "SMN_V2_ENABLED": "true",
+    "SMN_V2_SOURCE_ID": "smn-rss-annual",
+    "SMN_V2_SOURCE_ACCREDITED": "true"
+  },
+  "triggers": {
+    "crons": ["*/10 * * * *", "5,15,25,35,45,55 * * * *", "11 3 * * *", "27 3 * * *"]
+  },
+  "d1_databases": [{
+    "binding": "HISTORY_DB",
+    "database_name": "meteoituzaingo-history",
+    "database_id": "7cec06bd-da5d-4f6d-b04a-10df0e995579",
+    "migrations_dir": "migrations"
+  }],
+  "observability": { "enabled": true, "head_sampling_rate": 1 }
+}
