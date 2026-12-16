@@ -1,0 +1,13 @@
+{
+  "name": "meteoituzaingo-smn-quarantine-local",
+  "compatibility_date": "2026-08-18",
+  "account_id": "4ff749f9a83b02a9f6bb438216fefed9",
+  "d1_databases": [
+    {
+      "binding": "HISTORY_DB",
+      "database_name": "meteoituzaingo-history",
+      "database_id": "7cec06bd-da5d-4f6d-b04a-10df0e995579",
+      "remote": true
+    }
+  ]
+}

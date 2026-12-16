@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFile } from "node:fs/promises";
+import { ingestSmnAlerts, smnAvailability, smnCoverage } from "../src/smn-alerts.js";
+import { quarantineBatch, releaseQuarantineBatch } from "../scripts/smn-quarantine-plan.mjs";
+
+const sqlite = new DatabaseSync(":memory:");
+for (const name of ["0006_create_smn_cap_ingestion.sql", "0014_smn_recovery_control.sql", "0021_optimize_smn_operational_queues.sql"]) sqlite.exec(await readFile(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
+const database = {
+  prepare(query) { let args=[]; return { bind(...values) { args=values; return this; }, async first() { return sqlite.prepare(query).get(...args)||null; }, async all() { return { results: sqlite.prepare(query).all(...args) }; }, async run() { const r=sqlite.prepare(query).run(...args); return { meta:{changes:Number(r.changes)} }; } }; },
+  async batch(statements) { sqlite.exec("BEGIN"); try { const results=[]; for(const s of statements) results.push(await s.run()); sqlite.exec("COMMIT"); return results; } catch(error) { sqlite.exec("ROLLBACK"); throw error; } }
+};
+const now=Date.now(), stamp=new Date(now).toISOString(), year=new Date(now).getUTCFullYear();
+const plan=sqlite.prepare("EXPLAIN QUERY PLAN SELECT cap_url FROM smn_cap_items WHERE processing_status='pending' ORDER BY first_seen_at DESC,cap_url DESC LIMIT 4").all();
+assert.ok(plan.some(row=>String(row.detail).includes("idx_smn_cap_queue_generation")),"queue generation index supports ordered selection");
+const feed=`https://ssl.smn.gob.ar/feeds/CAP/rss_alertaCAP_nuevo_${year}.xml`;
+sqlite.prepare("INSERT INTO smn_ingestion_state(id,feed_url,discovery_checked_at,updated_at) VALUES(1,?,?,?)").run(feed,stamp,stamp);
+const insert=sqlite.prepare("INSERT INTO smn_cap_items(cap_url,processing_status,first_seen_at,updated_at) VALUES(?,'pending',?,?)");
+sqlite.exec("BEGIN");
+for(let n=0;n<1505;n++) insert.run(`https://ssl.smn.gob.ar/feeds/CAP/old-${String(n).padStart(4,"0")}.xml`,"2020-01-01T00:00:00.000Z",stamp);
+sqlite.exec("COMMIT");
+const quarantined="https://ssl.smn.gob.ar/feeds/CAP/old-0000.xml";
+sqlite.prepare("INSERT INTO smn_cap_quarantine(cap_url,reason,quarantined_at,reconsider_after) VALUES(?,'unknown',?,'2020-01-01T00:00:00.000Z')").run(quarantined,stamp);
+const fresh=["a","b","c"].map(n=>`https://ssl.smn.gob.ar/feeds/CAP/new-${n}.xml`);
+const rss=`<rss>${fresh.map(url=>`<item><guid>${url}</guid></item>`).join("")}</rss>`;
+const cap="<alert><identifier>urn:oid:test</identifier><msgType>Alert</msgType><info><expires>2099-01-01T00:00:00Z</expires></info></alert>";
+const fetched=[];
+const fetcher=async url=>{const v=String(url);fetched.push(v);return new Response(v===feed?rss:cap);};
+const outcome=await ingestSmnAlerts({HISTORY_DB:database},{now,fetcher});
+assert.equal(outcome.status,"ok");
+assert.ok(fetched.length<=9,"one feed and at most eight CAP requests");
+assert.ok(fresh.every(url=>fetched.includes(url)),"new CAP precede the backlog");
+assert.ok(fetched.includes(quarantined),"one quarantined CAP receives a bounded opportunity");
+assert.ok(fetched.some(url=>url.includes("old-0001")),"old active backlog also progresses");
+assert.ok(sqlite.prepare("SELECT released_at FROM smn_cap_quarantine WHERE cap_url=?").get(quarantined).released_at);
+assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM smn_cap_items WHERE cap_url=?").get(quarantined).n,1);
+assert.equal(smnAvailability({last_success_at:stamp,last_complete_scan_at:stamp},now),"available","a fresh successful source is temporally available");
+assert.equal(smnCoverage({last_success_at:stamp,last_complete_scan_at:stamp}).status,"partial","an unverified feed cannot prove complete coverage");
+// A failing primary opens only its own breaker; the existing backup continues.
+sqlite.prepare("UPDATE smn_ingestion_state SET discovery_checked_at=? WHERE id=1").run("2000-01-01T00:00:00.000Z");
+let primaryRequests=0, backupRequests=0;
+const brokenPrimary=async url=>{const value=String(url);if(value.includes("ws2.smn.gob.ar")) { primaryRequests++;return new Response("",{status:503}); } backupRequests++;return new Response(value===feed?rss:cap);};
+assert.equal((await ingestSmnAlerts({HISTORY_DB:database},{now:now+1000,fetcher:brokenPrimary})).status,"ok");
+assert.equal(primaryRequests,1); assert.ok(backupRequests>0);
+const breaker=sqlite.prepare("SELECT consecutive_failures,retry_after FROM smn_origin_control WHERE origin='ws2.smn.gob.ar'").get();
+assert.equal(breaker.consecutive_failures,1);
+sqlite.prepare("UPDATE smn_ingestion_state SET discovery_checked_at=? WHERE id=1").run("2000-01-01T00:00:00.000Z");
+assert.equal((await ingestSmnAlerts({HISTORY_DB:database},{now:now+60000,fetcher:brokenPrimary})).status,"ok");
+assert.equal(primaryRequests,1,"primary is not requested while its durable breaker is open");
+assert.ok(Date.parse(breaker.retry_after)>now+60000);
+sqlite.prepare("UPDATE smn_ingestion_state SET discovery_checked_at=? WHERE id=1").run("2000-01-01T00:00:00.000Z");
+const recoveredPrimary=async url=>{const value=String(url);if(value.includes("ws2.smn.gob.ar")) { primaryRequests++;return new Response(feed); }return new Response(value===feed?rss:cap);};
+assert.equal((await ingestSmnAlerts({HISTORY_DB:database},{now:Date.parse(breaker.retry_after)+1000,fetcher:recoveredPrimary})).status,"ok");
+assert.equal(primaryRequests,2);
+assert.equal(sqlite.prepare("SELECT consecutive_failures FROM smn_origin_control WHERE origin='ws2.smn.gob.ar'").get().consecutive_failures,0);
+let snapshot;
+await assert.rejects(quarantineBatch(database,{before:stamp,limit:2,saveSnapshot:async()=>{}}),/SMN_OLD_WORKER_MUST_BE_DRAINED/);
+const quarantine = await quarantineBatch(database,{before:stamp,limit:2,oldWorkerDrained:true,saveSnapshot:async value=>{snapshot=structuredClone(value);}});
+assert.equal(quarantine.selected,2);assert.equal(quarantine.quarantined,2);
+assert.equal(snapshot.rows.length,2);
+assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM smn_cap_quarantine WHERE reason=? AND released_at IS NULL").get(`batch:${snapshot.batchId}`).n,2);
+const release = await releaseQuarantineBatch(database,snapshot,{oldWorkerDrained:true});
+assert.equal(release.released,2);
+assert.equal((await releaseQuarantineBatch(database,snapshot,{oldWorkerDrained:true})).released,0,"release is idempotent");
+assert.equal(sqlite.prepare("SELECT processing_status FROM smn_cap_items WHERE cap_url=?").get(snapshot.rows[0].cap_url).processing_status,"pending");
+let changedSnapshot;
+await assert.rejects(quarantineBatch(database,{before:stamp,limit:2,oldWorkerDrained:true,saveSnapshot:async value=>{
+  changedSnapshot=structuredClone(value);
+  sqlite.prepare("UPDATE smn_cap_items SET updated_at=? WHERE cap_url=?").run(new Date(now+1000).toISOString(),value.rows[0].cap_url);
+}}));
+assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM smn_cap_quarantine WHERE reason=? AND released_at IS NULL").get(`batch:${changedSnapshot.batchId}`).n,0,"changed candidates roll back the entire quarantine batch");
+sqlite.close();
+console.log("SMN prioritized 1500+ backlog and quarantine integration: OK");
