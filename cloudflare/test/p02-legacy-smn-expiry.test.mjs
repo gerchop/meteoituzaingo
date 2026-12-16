@@ -1,0 +1,22 @@
+// Reproduce the pre-existing lease-expiry limitation in the recovered Worker.
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFile} from 'node:fs/promises';
+import {ingestSmnAlerts} from '../src/production-reference.js';
+const sqlite=new DatabaseSync(':memory:');
+sqlite.exec(await readFile(new URL('../migrations/0006_create_smn_cap_ingestion.sql',import.meta.url),'utf8'));
+sqlite.exec(await readFile(new URL('../migrations/0014_smn_recovery_control.sql',import.meta.url),'utf8'));
+const db={prepare(sql){let args=[];return {bind(...v){args=v;return this},async first(){return sqlite.prepare(sql).get(...args)||null},async all(){return {results:sqlite.prepare(sql).all(...args)}},async run(){return {meta:{changes:Number(sqlite.prepare(sql).run(...args).changes)}}}}}};
+const now=Date.parse('2026-11-27T12:00:00Z'); const stamp=new Date(now).toISOString();
+const feed='https://ssl.smn.gob.ar/feeds/CAP/rss_alertaCAP_nuevo_2026.xml',url='https://ssl.smn.gob.ar/feeds/CAP/fixture.xml';
+sqlite.prepare('INSERT INTO smn_ingestion_state(id,feed_url,discovery_checked_at,updated_at) VALUES(1,?,?,?)').run(feed,stamp,stamp);
+let enterA,releaseA,enterB,releaseB;
+const enteredA=new Promise(r=>enterA=r),heldA=new Promise(r=>releaseA=r),enteredB=new Promise(r=>enterB=r),heldB=new Promise(r=>releaseB=r);
+const rss=`<rss><item><guid>${url}</guid></item></rss>`;
+const cap='<alert><identifier>x</identifier><msgType>Alert</msgType><info><expires>2099-01-01T00:00:00Z</expires></info></alert>';
+const runA=ingestSmnAlerts({HISTORY_DB:db},{now,fetcher:async u=>{if(String(u)===feed){enterA();return heldA}return new Response(cap)}});await enteredA;
+const runB=ingestSmnAlerts({HISTORY_DB:db},{now:now+10*60000,fetcher:async u=>{if(String(u)===feed){enterB();return heldB}return new Response(cap)}});await enteredB;
+releaseA(new Response(rss));await runA;
+assert.equal(sqlite.prepare('SELECT lease_until FROM smn_ingestion_state WHERE id=1').get().lease_until,null,'expired previous invocation releases successor lease');
+releaseB(new Response(rss));await runB;sqlite.close();
+console.log('Recovered production SMN pre-existing stale-release behavior reproduced; no owner/fence added by RC2 composition');

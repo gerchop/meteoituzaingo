@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,readdirSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+
+const root=mkdtempSync(path.join(tmpdir(),'p1c7-wrangler-local-'));
+const migrations=path.join(root,'migrations');mkdirSync(migrations);
+const source=fileURLToPath(new URL('../migrations/',import.meta.url));
+for(const name of readdirSync(source).filter(name=>/^00(0[1-9]|1[0-9])_.*\.sql$/.test(name)))copyFileSync(path.join(source,name),path.join(migrations,name));
+writeFileSync(path.join(root,'worker.js'),'export default {fetch(){return new Response("local")}};\n');
+writeFileSync(path.join(root,'wrangler.json'),JSON.stringify({name:'p1c7-local-only',main:'worker.js',compatibility_date:'2026-08-18',d1_databases:[{binding:'HISTORY_DB',database_name:'p1c7-local-only',database_id:'00000000-0000-0000-0000-000000000015',migrations_dir:'migrations'}]}));
+const cli=fileURLToPath(new URL('../node_modules/wrangler/bin/wrangler.js',import.meta.url));
+const env={...process.env,XDG_CONFIG_HOME:root,CI:'true'};delete env.CLOUDFLARE_API_TOKEN;delete env.CLOUDFLARE_ACCOUNT_ID;
+const run=spawnSync(process.execPath,[cli,'d1','migrations','apply','p1c7-local-only','--local','--config',path.join(root,'wrangler.json'),'--persist-to',path.join(root,'state')],{encoding:'utf8',env,timeout:120000,maxBuffer:5*1024*1024});
+assert.equal(run.status,0,`local Wrangler migration failed: ${(run.stderr||run.stdout||'').slice(-2500)}`);
+assert.match(run.stdout,/0016_add_daily_record_evidence\.sql/);
+assert.match(run.stdout,/0017_add_certification_day_pagination\.sql/);
+assert.match(run.stdout,/0018_localize_certification_evidence_loss\.sql/);
+assert.match(run.stdout,/0019_add_temperature_extreme_index\.sql/);
+console.log('RC5 schema through 0019 (P1-C7 preserved): Wrangler D1 --local PASS');
