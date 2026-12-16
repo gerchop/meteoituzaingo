@@ -20,4 +20,23 @@ assert.equal(context.etiquetaSeveridadCap("invalid"), null);
 assert.match(context.ayudaSeveridadCap(), /No equivale al nivel amarillo, naranja o rojo/i);
 assert.doesNotMatch(source.slice(start, end), /alert\.urgency|alert\.certainty/);
 
-console.log("smn alerts frontend tests: OK (CAP catalog, absent/invalid fallback and SAT separation)");
+assert.equal(context.estadoFuenteSmn({ sourceStatus: "available", coverage: { status: "verified" }, alerts: [] }).status, "available");
+assert.equal(context.estadoFuenteSmn({ sourceStatus: "available", coverage: { status: "verified" }, alerts: [] }).message, "Sin alertas meteorológicas vigentes.");
+assert.equal(context.estadoFuenteSmn({ sourceStatus: "available", coverage: { status: "partial" }, alerts: [] }).status, "partial");
+assert.equal(
+  context.estadoFuenteSmn({ sourceStatus: "available", coverage: { status: "partial" }, alerts: [] }).message,
+  "Información oficial con cobertura parcial. No se detectaron alertas locales en la información recibida. Consultá el SMN para confirmar."
+);
+assert.equal(
+  context.estadoFuenteSmn({ sourceStatus: "available", coverage: { status: "partial" }, alerts: [{ id: "known" }] }).message,
+  "Información oficial con cobertura parcial."
+);
+assert.equal(context.estadoFuenteSmn({ sourceStatus: "stale" }).status, "stale");
+assert.equal(
+  context.estadoFuenteSmn({ sourceStatus: "stale" }).message,
+  "La información oficial del SMN está desactualizada; se muestran sólo alertas aún vigentes conocidas."
+);
+assert.equal(context.estadoFuenteSmn({ sourceStatus: "unavailable" }).status, "unavailable");
+assert.equal(context.estadoFuenteSmn({ sourceStatus: "unavailable" }).message, "Servicio de alertas temporalmente no disponible.");
+
+console.log("smn alerts frontend tests: OK (CAP catalog, source freshness and coverage separation)");

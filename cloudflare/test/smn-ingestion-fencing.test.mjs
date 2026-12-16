@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFile } from "node:fs/promises";
+import { ingestSmnAlerts } from "../src/smn-alerts.js";
+import { acquireSmnLease, releaseSmnLease } from "../src/smn-recovery-control.js";
+
+const sqlite = new DatabaseSync(":memory:");
+for (const name of ["0006_create_smn_cap_ingestion.sql", "0014_smn_recovery_control.sql", "0021_optimize_smn_operational_queues.sql"]) sqlite.exec(await readFile(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
+let expireInBatch = false;
+const database = {
+  prepare(query) { let args = []; return { bind(...values) { args = values; return this; }, async first() { return sqlite.prepare(query).get(...args) || null; }, async all() { return { results: sqlite.prepare(query).all(...args) }; }, async run() { const r = sqlite.prepare(query).run(...args); return { meta: { changes: Number(r.changes) } }; } }; },
+  async batch(statements) { sqlite.exec("BEGIN"); try { const results=[]; for (const stmt of statements) { results.push(await stmt.run()); if (expireInBatch && results.length===1) sqlite.prepare("UPDATE smn_ingestion_state SET lease_until=? WHERE id=1").run(new Date(Date.now()-1000).toISOString()); } sqlite.exec("COMMIT"); return results; } catch (error) { sqlite.exec("ROLLBACK"); throw error; } }
+};
+const stamp = () => new Date().toISOString();
+const feed = `https://ssl.smn.gob.ar/feeds/CAP/rss_alertaCAP_nuevo_${new Date().getUTCFullYear()}.xml`;
+const capUrl = "https://ssl.smn.gob.ar/feeds/CAP/new.xml";
+const rss = `<rss><item><guid>${capUrl}</guid></item></rss>`;
+const cap = "<alert><identifier>urn:oid:new</identifier><msgType>Update</msgType><references>sender,urn:oid:old,2026-01-01</references><info><expires>2099-01-01T00:00:00Z</expires></info></alert>";
+sqlite.prepare("INSERT INTO smn_ingestion_state(id,feed_url,discovery_checked_at,updated_at) VALUES(1,?,?,?)").run(feed,stamp(),stamp());
+let entered; const inCap = new Promise(resolve => { entered=resolve; });
+let completeCap; const capWait = new Promise(resolve => { completeCap=resolve; });
+const hangingFetch = async url => { if (String(url)===feed) return new Response(rss); entered(); return capWait; };
+const first = ingestSmnAlerts({ HISTORY_DB:database },{fetcher:hangingFetch});
+await inCap;
+const locked = await ingestSmnAlerts({ HISTORY_DB:database },{fetcher:()=>{throw Error("must not fetch");}});
+assert.equal(locked.status,"locked");
+sqlite.prepare("UPDATE smn_ingestion_state SET lease_until=? WHERE id=1").run(new Date(Date.now()-1000).toISOString());
+const successor = await acquireSmnLease(database,stamp(),"successor");
+assert.equal(successor.fence,2);
+completeCap(new Response(cap));
+assert.equal((await first).status,"lease_lost");
+assert.equal(sqlite.prepare("SELECT processing_status FROM smn_cap_items WHERE cap_url=?").get(capUrl).processing_status,"pending");
+assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM smn_cap_references").get().n,0);
+assert.equal(sqlite.prepare("SELECT lease_owner FROM smn_ingestion_state WHERE id=1").get().lease_owner,"successor");
+assert.equal(await releaseSmnLease(database,successor,stamp()),true);
+
+sqlite.exec("CREATE TRIGGER test_fail_reference BEFORE INSERT ON smn_cap_references BEGIN SELECT RAISE(ABORT,'injected reference failure'); END");
+const normalFetch=async url => new Response(String(url)===feed?rss:cap);
+const failed=await ingestSmnAlerts({HISTORY_DB:database},{fetcher:normalFetch});
+assert.equal(failed.status,"rss_failed");
+assert.equal(sqlite.prepare("SELECT processing_status FROM smn_cap_items WHERE cap_url=?").get(capUrl).processing_status,"pending","CAP update rolled back with reference failure");
+assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM smn_cap_references").get().n,0);
+sqlite.exec("DROP TRIGGER test_fail_reference");
+expireInBatch=true;
+const expiredBatch=await ingestSmnAlerts({HISTORY_DB:database},{fetcher:normalFetch});
+expireInBatch=false;
+assert.equal(expiredBatch.status,"rss_failed");
+assert.equal(sqlite.prepare("SELECT processing_status FROM smn_cap_items WHERE cap_url=?").get(capUrl).processing_status,"pending","lease expiry within batch rolls back CAP update");
+assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM smn_cap_references").get().n,0);
+const recovered=await ingestSmnAlerts({HISTORY_DB:database},{fetcher:normalFetch});
+assert.equal(recovered.status,"ok");
+assert.equal(sqlite.prepare("SELECT processing_status FROM smn_cap_items WHERE cap_url=?").get(capUrl).processing_status,"success");
+assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM smn_cap_references").get().n,1);
+assert.equal(sqlite.prepare("SELECT lease_owner FROM smn_ingestion_state WHERE id=1").get().lease_owner,null);
+sqlite.prepare("UPDATE smn_cap_items SET processing_status='pending' WHERE cap_url=?").run(capUrl);
+const cancel = "<alert><identifier>urn:oid:cancel</identifier><msgType>Cancel</msgType><references>sender,urn:oid:new,2026-01-01</references></alert>";
+const cancelled = await ingestSmnAlerts({HISTORY_DB:database},{fetcher:async url=>new Response(String(url)===feed?rss:cancel)});
+assert.equal(cancelled.status,"ok");
+assert.equal(sqlite.prepare("SELECT msg_type FROM smn_cap_items WHERE cap_url=?").get(capUrl).msg_type,"Cancel");
+assert.equal(sqlite.prepare("SELECT relation_type FROM smn_cap_references WHERE source_identifier='urn:oid:cancel'").get().relation_type,"CANCEL");
+sqlite.close();
+console.log("SMN ingestion fencing integration: OK");

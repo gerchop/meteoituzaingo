@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {materializeRecords} from '../src/weather-rollups.js';
+const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE weather_observations(observed_at TEXT PRIMARY KEY,temperature REAL,humidity REAL,pressure REAL,wind_gust REAL)');
+db.prepare('INSERT INTO weather_observations(observed_at,temperature) VALUES(?,?)').run('2026-01-01T03:00:00.000Z',20);
+db.prepare('INSERT INTO weather_observations(observed_at,temperature) VALUES(?,?)').run('2026-01-01T03:10:00.000Z','invalid');
+const publicMax=db.prepare('SELECT temperature AS value,observed_at FROM weather_observations WHERE temperature IS NOT NULL ORDER BY temperature DESC,observed_at ASC LIMIT 1').get();
+const finiteMax=materializeRecords(db.prepare('SELECT * FROM weather_observations ORDER BY observed_at').all(),new Map()).get('temperature_max');
+assert.equal(publicMax.value,'invalid');assert.equal(finiteMax.numeric_value,20);
+console.log('Public record ordering differs from finite-only evidence for nonnumeric SQLite values: canonical fallback required');db.close();

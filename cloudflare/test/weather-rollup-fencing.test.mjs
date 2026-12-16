@@ -11,7 +11,7 @@ class Statement {
   bind(...values) { return new Statement(this.owner, this.sql, values); }
   async first() { return this.owner.db.prepare(this.sql).get(...this.values) || null; }
   async all() {
-    if (this.owner.beforeRawRead && this.sql.startsWith("SELECT * FROM weather_observations WHERE")) {
+    if (this.owner.beforeRawRead && this.sql.includes("FROM weather_observations") && this.sql.includes("ORDER BY observed_at ASC LIMIT ?")) {
       const hook = this.owner.beforeRawRead; this.owner.beforeRawRead = null; hook();
     }
     return { results: this.owner.db.prepare(this.sql).all(...this.values) };

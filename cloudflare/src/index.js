@@ -3,10 +3,21 @@ import { insertObservation, serializeObservation } from "./database.js";
 import { fetchWeatherObservation } from "./weather.js";
 import { argentinaDate as socialDate, buildSocialForecast, ForecastAvailabilityError, maintainForecastCache, publicForecast, saveSocialForecast, serializeSocialForecast } from "./social-forecast.js";
 import { alertsResponse, ingestSmnAlerts } from "./smn-alerts.js";
+import { ingestSmnV2 } from "./smn-v2-ingestion.js";
+import { selectSmnIngestor } from "./smn-v2-dispatch.js";
+import { certifiedDailySummary } from "./certified-daily-summary.js";
+import { weatherHistoryInfo, weatherHistoryMonths } from "./weather-history-info.js";
+import { withSampledD1 } from "./d1-metrics.js";
+import { quotaDecision, quotaMode, quotaObserver, runtimeQuotaState } from "./quota-protection.js";
+import { withPublicApiCache } from "./public-api-cache.js";
 import { advisoriesResponse } from "./advisories.js";
-import { classifyCaptureError, monitorEmaHealth } from "./ema-health.js";
+import { cancelOneObsoleteEmaOutbox, classifyCaptureError, emaEmailNotificationsEnabled, monitorEmaHealth, processNextEmaOutbox, sendEmaHealthEmail } from "./ema-health.js";
 import { readRollupStatus, runControlledBackfill, runControlledFinalize, runControlledReconciliation, runControlledValidation } from "./weather-rollup-runner.js";
-import { runDailyRollupCertification, runIncrementalRollupMaintenance } from "./weather-rollup-maintenance.js";
+import { runIncrementalRollupMaintenance } from "./weather-rollup-maintenance.js";
+import { runCaptureChainedDailyCertification } from "./weather-rollup-certification-control.js";
+import { CLOSED_CERTIFICATION_CRON, runIndependentClosedCertification } from "./weather-closed-certification.js";
+import { runExtraordinaryClosedCertification } from "./weather-closed-certification-extraordinary.js";
+import { versionResponse } from "./version.js";
 
 const ARGENTINA_TIME_ZONE = "America/Argentina/Buenos_Aires";
 const HISTORY_LIMITS = { hours: [24], days: [7, 30] };
@@ -21,7 +32,8 @@ const SOCIAL_CRON = "11 3 * * *";
 const SMN_CRON = "5,15,25,35,45,55 * * * *";
 const SOCIAL_COOKIE = "meteo_social_session";
 const SOCIAL_SESSION_MS = 12 * 60 * 60 * 1000;
-const CURRENT_STALE_MS = 20 * 60 * 1000;
+const CURRENT_STALE_MS = 30 * 60 * 1000;
+function meteredD1(database,component,activity,action){return withSampledD1(database,component,activity,action,{observer:quotaObserver(component)});}
 
 function badRequest(request, env, message) { return jsonResponse(request, env, { ok: false, error: message }, 400); }
 function dateParts(value) { return Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: ARGENTINA_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(value).filter((part) => part.type !== "literal").map((part) => [part.type, part.value])); }
@@ -119,9 +131,42 @@ export async function captureWeatherObservation(env) {
   return outcome;
 }
 async function captureAndMonitorEma(env) {
-  let captureHealth = "OK"; let captureError = null;
-  try { await captureWeatherObservation(env); } catch (error) { captureHealth = "ERROR"; captureError = error; console.error("Error de captura programada:", classifyCaptureError(error)); }
-  try { await monitorEmaHealth(env.HISTORY_DB, { captureHealth, captureError }); } catch (error) { console.error("Error de monitor EMA:", classifyCaptureError(error)); }
+  let captureHealth = "OK"; let captureError = null; let outcome = null;
+  try { outcome = await meteredD1(env.HISTORY_DB,'capture','scheduled',db=>captureWeatherObservation(db===env.HISTORY_DB?env:{...env,HISTORY_DB:db})); } catch (error) { captureHealth = "ERROR"; captureError = error; console.error("Error de captura programada:", classifyCaptureError(error)); }
+  try { await meteredD1(env.HISTORY_DB,'ema','health',db=>monitorEmaHealth(db, { captureHealth, captureError })); } catch (error) { console.error("Error de monitor EMA:", classifyCaptureError(error)); }
+  return { captureHealth, outcome };
+}
+
+async function maintainEmaOutbox(env) {
+  if (!emaEmailNotificationsEnabled(env)) return;
+  try {
+    await meteredD1(env.HISTORY_DB,'ema','outbox',async db=>{
+      const cancelled = await cancelOneObsoleteEmaOutbox(db);
+      if (cancelled) console.log("[ema-outbox]", JSON.stringify({ outcome: "cancelled_obsolete", eventType: cancelled.eventType }));
+      const delivery = await processNextEmaOutbox(db, (message) => sendEmaHealthEmail(env, message));
+      if (delivery) console.log("[ema-outbox]", JSON.stringify({ outcome: delivery.status, attempts: delivery.attempts, error: delivery.lastError || null }));
+    });
+  } catch (error) {
+    console.error("Error de entrega EMA:", error instanceof Error ? error.message : "error desconocido");
+  }
+}
+
+async function maintainCaptureRollups(event, env) {
+  const capture = await captureAndMonitorEma(env);
+  let incremental = null;
+  try {
+    incremental = await meteredD1(env.HISTORY_DB,'incremental','scheduled',db=>runIncrementalRollupMaintenance(db, env));
+    logRollupMaintenance(incremental);
+  } catch (error) {
+    console.error("Error de mantenimiento incremental de rollups:", error instanceof Error ? error.message : "error desconocido");
+  }
+  if (incremental) try {
+    const certification = await meteredD1(env.HISTORY_DB,'certification','capture-chained',db=>runCaptureChainedDailyCertification(db, env, { scheduledTime: event.scheduledTime, captureOutcome: capture.outcome, incremental }));
+    if (!certification?.skipped) console.log("[rollup-certification]", JSON.stringify({ localDate: certification.localDate, outcome: certification.outcome, deferred: certification.deferred, phase: certification.certification?.phase }));
+  } catch (error) {
+    console.error("Error de certificación diaria de rollups:", error instanceof Error ? error.message : "error desconocido");
+  }
+  await maintainEmaOutbox(env);
 }
 
 function logRollupMaintenance(result) {
@@ -149,10 +194,12 @@ async function aggregateStats(database, start, end) {
   const precipitation = rainTotal(await rawRows(database, start, end));
   return { observations: summary.observations, temperatureAvg: summary.temperature_avg, temperatureMin: summary.temperature_min, temperatureMax: summary.temperature_max, humidityAvg: summary.humidity_avg, pressureAvg: summary.pressure_avg, windAvg: summary.wind_avg, windMax: summary.wind_max, windGustMax: summary.wind_gust_max, precipitation };
 }
-async function dailyExtreme(database, column, minimum, maximum, order, start, end) {
-  return database.prepare(`SELECT ${column} AS value, observed_at FROM weather_observations WHERE observed_at >= ? AND observed_at < ? AND ${column} BETWEEN ? AND ? ORDER BY ${column} ${order}, observed_at ASC LIMIT 1`).bind(start, end, minimum, maximum).first();
+async function timestampForExtreme(database, column, value, start, end) {
+  if (!Number.isFinite(value)) return null;
+  return database.prepare(`SELECT ${column} AS value, observed_at FROM weather_observations WHERE ${column} = ? AND observed_at >= ? AND observed_at < ? ORDER BY observed_at ASC LIMIT 1`).bind(value, start, end).first();
 }
 async function dailySummaryData(database, start, end) {
+  const started = Date.now();
   const aggregatePromise = database.prepare(`SELECT COUNT(*) AS observations, MIN(observed_at) AS first_observation, MAX(observed_at) AS last_observation,
     MIN(CASE WHEN temperature BETWEEN -90 AND 70 THEN temperature END) AS temperature_min, MAX(CASE WHEN temperature BETWEEN -90 AND 70 THEN temperature END) AS temperature_max,
     MIN(CASE WHEN humidity BETWEEN 0 AND 100 THEN humidity END) AS humidity_min, MAX(CASE WHEN humidity BETWEEN 0 AND 100 THEN humidity END) AS humidity_max,
@@ -161,14 +208,19 @@ async function dailySummaryData(database, start, end) {
     MAX(CASE WHEN wind_gust BETWEEN 0 AND 400 THEN wind_gust END) AS gust_max
     FROM weather_observations WHERE observed_at >= ? AND observed_at < ?`).bind(start, end).first();
   const precipitationPromise = database.prepare("SELECT observed_at, precip_total FROM weather_observations WHERE observed_at >= ? AND observed_at < ? AND precip_total IS NOT NULL ORDER BY observed_at ASC LIMIT 300").bind(start, end).all();
-  const [aggregate, temperatureMin, temperatureMax, windMax, gustMax, precipitation] = await Promise.all([
+  const [aggregate, precipitation] = await Promise.all([
     aggregatePromise,
-    dailyExtreme(database, "temperature", -90, 70, "ASC", start, end),
-    dailyExtreme(database, "temperature", -90, 70, "DESC", start, end),
-    dailyExtreme(database, "wind_speed", 0, 300, "DESC", start, end),
-    dailyExtreme(database, "wind_gust", 0, 400, "DESC", start, end),
     precipitationPromise
   ]);
+  const [temperatureMin, temperatureMax, windMax, gustMax] = aggregate ? await Promise.all([
+    timestampForExtreme(database, "temperature", aggregate.temperature_min, start, end),
+    timestampForExtreme(database, "temperature", aggregate.temperature_max, start, end),
+    timestampForExtreme(database, "wind_speed", aggregate.wind_max, start, end),
+    timestampForExtreme(database, "wind_gust", aggregate.gust_max, start, end)
+  ]) : [null, null, null, null];
+  // The five .first() calls expose no D1 metadata; never present the one
+  // available result's row count as the cost of the complete fallback.
+  if (Math.random() < 0.01) console.log("[d1-meter]", JSON.stringify({ component: "api", operation: "daily-summary", queries: 6, mode: "fallback", durationMs: Date.now()-started, rowsRead: null, rowsWritten: null, precipitationRowsRead: precipitation.meta?.rows_read ?? null, sampleRate: 0.01 }));
   if (!aggregate || !aggregate.observations) return null;
   const expectedObservations = Math.max(1, Math.ceil((Date.parse(end) - Date.parse(start)) / DAILY_INTERVAL_MS));
   const firstGap = aggregate.first_observation ? Date.parse(aggregate.first_observation) - Date.parse(start) : Infinity;
@@ -223,6 +275,37 @@ function dailyStatistics(rows) {
     return { date: day.date, temperatureMin: temperatures.length ? Math.min(...temperatures) : null, temperatureMax: temperatures.length ? Math.max(...temperatures) : null, temperatureAvg: temperatures.length ? temperatures.reduce((total, value) => total + value, 0) / temperatures.length : null, precipitation: dailyPrecipitationTotal(day.precipitationRows), observations: day.observations };
   });
 }
+// Full closed days are safe to reuse only while their durable evidence and
+// generation remain valid. Boundary and invalidated days are read canonically.
+async function mixedStatisticDaily(database,start,end) {
+  let result;
+  try { result=await database.prepare(`SELECT c.id AS checkpoint_id,d.* FROM weather_certification_checkpoint c
+    JOIN weather_closed_certification_state s ON s.id=1
+    LEFT JOIN weather_daily_aggregates d ON d.local_date>=? AND d.local_date<=? AND d.local_date>=c.first_local_date AND d.local_date<=c.through_local_date
+      AND EXISTS(SELECT 1 FROM weather_closed_certification_day_evidence e WHERE e.local_date=d.local_date AND e.canonical_observation_count=d.observation_count AND e.first_observed_at=d.first_observed_at AND e.last_observed_at=d.last_observed_at AND e.verified_relevant_revision<=c.relevant_revision)
+      AND EXISTS(SELECT 1 FROM weather_certification_daily_records r WHERE r.local_date=d.local_date AND r.observation_count=d.observation_count AND r.relevant_revision<=c.relevant_revision)
+      AND NOT EXISTS(SELECT 1 FROM weather_certification_dirty_days dirty WHERE dirty.local_date=d.local_date AND dirty.pending=1)
+    WHERE c.id=1 AND c.daily_evidence_ready=1 AND c.algorithm_version=1 AND c.status IN ('sealed','invalidated') AND c.first_local_date>='2010-01-01' AND s.certified_through_local_date>=c.through_local_date
+      AND (s.relevant_revision=c.relevant_revision OR (c.status='invalidated' AND EXISTS(SELECT 1 FROM weather_certification_dirty_days dirty WHERE dirty.pending=1 AND dirty.local_date<=c.through_local_date)))
+      AND date(datetime((SELECT observed_at FROM weather_observations ORDER BY observed_at ASC LIMIT 1)),'-3 hours')=c.first_local_date ORDER BY d.local_date`).bind(argentinaDate(new Date(start)),argentinaDate(new Date(Date.parse(end)-1))).all(); }
+  catch(error){return null;}
+  if(!result.results?.length)return null;
+  const certified=new Map(result.results.filter(row=>row.local_date).map(row=>[row.local_date,row]));
+  const days=[];let missingStart=null,missingEnd=null,certifiedDays=0;const fallbacks=[];
+  for(let date=argentinaDate(new Date(start));;date=nextDate(date)){
+    const range=dayRange(date), begin=Math.max(Date.parse(start),Date.parse(range.start)), finish=Math.min(Date.parse(end),Date.parse(range.end));
+    if(begin>=Date.parse(end))break;
+    const row=certified.get(date),whole=begin===Date.parse(range.start)&&finish===Date.parse(range.end);
+    if(row&&whole){if(missingStart!==null){fallbacks.push([missingStart,missingEnd]);missingStart=null;}certifiedDays++;days.push({date,temperatureMin:row.temperature_min,temperatureMax:row.temperature_max,temperatureAvg:row.temperature_count?row.temperature_sum/row.temperature_count:null,precipitation:row.precipitation_total,observations:row.observation_count});}
+    else if(begin<finish){missingStart??=new Date(begin).toISOString();missingEnd=new Date(finish).toISOString();}
+    if(finish>=Date.parse(end))break;
+  }
+  if(missingStart!==null)fallbacks.push([missingStart,missingEnd]);
+  for(const [begin,finish] of fallbacks)days.push(...dailyStatistics(await statisticRows(database,begin,finish)));
+  days.sort((a,b)=>a.date.localeCompare(b.date));
+  if(Math.random()<0.01 && result.meta)console.log('[d1-meter]',JSON.stringify({component:'api',operation:'statistics-daily-evidence-query',queries:1,mode:fallbacks.length?'mixed':'rollup',certifiedDays,fallbackSegments:fallbacks.length,rowsRead:result.meta.rows_read??null,rowsWritten:result.meta.rows_written??null,sampleRate:0.01}));
+  return days;
+}
 async function statisticData(database, range) {
   const aggregatePromise = database.prepare(`SELECT COUNT(*) AS observations, MIN(observed_at) AS first_observation, MAX(observed_at) AS last_observation,
     AVG(CASE WHEN temperature BETWEEN -90 AND 70 THEN temperature END) AS temperature_avg, MIN(CASE WHEN temperature BETWEEN -90 AND 70 THEN temperature END) AS temperature_min, MAX(CASE WHEN temperature BETWEEN -90 AND 70 THEN temperature END) AS temperature_max,
@@ -230,16 +313,17 @@ async function statisticData(database, range) {
     AVG(CASE WHEN pressure BETWEEN 800 AND 1100 THEN pressure END) AS pressure_avg, MIN(CASE WHEN pressure BETWEEN 800 AND 1100 THEN pressure END) AS pressure_min, MAX(CASE WHEN pressure BETWEEN 800 AND 1100 THEN pressure END) AS pressure_max,
     MAX(CASE WHEN wind_gust BETWEEN 0 AND 400 THEN wind_gust END) AS gust_max
     FROM weather_observations WHERE observed_at >= ? AND observed_at < ?`).bind(range.start, range.end).first();
-  const rowsPromise = statisticRows(database, range.start, range.end);
-  const [aggregate, temperatureMin, temperatureMax, gustMax, rows] = await Promise.all([
+  const dailyPromise = mixedStatisticDaily(database,range.start,range.end).then(async days=>days??dailyStatistics(await statisticRows(database,range.start,range.end)));
+  const [aggregate, daily] = await Promise.all([
     aggregatePromise,
-    dailyExtreme(database, "temperature", -90, 70, "ASC", range.start, range.end),
-    dailyExtreme(database, "temperature", -90, 70, "DESC", range.start, range.end),
-    dailyExtreme(database, "wind_gust", 0, 400, "DESC", range.start, range.end),
-    rowsPromise
+    dailyPromise
   ]);
+  const [temperatureMin, temperatureMax, gustMax] = aggregate ? await Promise.all([
+    timestampForExtreme(database, "temperature", aggregate.temperature_min, range.start, range.end),
+    timestampForExtreme(database, "temperature", aggregate.temperature_max, range.start, range.end),
+    timestampForExtreme(database, "wind_gust", aggregate.gust_max, range.start, range.end)
+  ]) : [null, null, null];
   if (!aggregate || !aggregate.observations) return null;
-  const daily = dailyStatistics(rows);
   const rainyDays = daily.filter((day) => Number.isFinite(day.precipitation) && day.precipitation > 0);
   const wettestDay = rainyDays.reduce((wettest, day) => !wettest || day.precipitation > wettest.precipitation ? day : wettest, null);
   const precipitation = daily.some((day) => Number.isFinite(day.precipitation)) ? daily.reduce((total, day) => total + (Number.isFinite(day.precipitation) ? day.precipitation : 0), 0) : null;
@@ -255,8 +339,10 @@ async function statisticData(database, range) {
   };
 }
 async function statisticsInfo(database) {
-  const info = await database.prepare("SELECT MIN(observed_at) AS first_observation, MAX(observed_at) AS last_observation, COUNT(*) AS total_observations FROM weather_observations").first();
+  const info = await weatherHistoryInfo(database);
   if (!info || !info.total_observations) return null;
+  const certifiedMonths=await weatherHistoryMonths(database);
+  if(certifiedMonths){const years=[...new Set(certifiedMonths.map(month=>month.slice(0,4)))];return {firstObservation:info.first_observation,lastObservation:info.last_observation,totalObservations:info.total_observations,months:certifiedMonths,years};}
   const rows = await statisticRows(database, info.first_observation, new Date(Date.parse(info.last_observation) + 1000).toISOString());
   const localDate = localDateCache();
   const dates = rows.map((row) => localDate(row.observed_at));
@@ -278,7 +364,7 @@ function previousStatisticRange(period, value, current) {
 }
 async function getStatistics(request, env, url) {
   const period = url.searchParams.get("period"); const value = url.searchParams.get("value") || "";
-  const info = await env.HISTORY_DB.prepare("SELECT MIN(observed_at) AS first_observation, MAX(observed_at) AS last_observation, COUNT(*) AS total_observations FROM weather_observations").first();
+  const info = await weatherHistoryInfo(env.HISTORY_DB);
   if (!info || !info.total_observations) return jsonResponse(request, env, { ok: true, data: null });
   const range = rangeForStatistic(period, value, info);
   if (!range) return badRequest(request, env, "Período estadístico inválido.");
@@ -312,11 +398,12 @@ async function getHistory(request, env, url) {
   let query;
   if (range.kind === "hours") query = env.HISTORY_DB.prepare("SELECT * FROM weather_observations WHERE observed_at >= ? ORDER BY observed_at ASC LIMIT 300").bind(since);
   else query = env.HISTORY_DB.prepare(`SELECT substr(observed_at, 1, 13) || ':00:00.000Z' AS observed_at, AVG(temperature) AS temperature, AVG(feels_like) AS feels_like, AVG(humidity) AS humidity, AVG(pressure) AS pressure, AVG(wind_speed) AS wind_speed, MAX(wind_gust) AS wind_gust, MAX(precip_rate) AS precip_rate, MAX(precip_total) AS precip_total FROM weather_observations WHERE observed_at >= ? GROUP BY substr(observed_at, 1, 13) ORDER BY observed_at ASC LIMIT 720`).bind(since);
-  const result = await query.all();
+  const historyStarted=Date.now();const result = await query.all();
+  if (Math.random() < 0.01 && result.meta) console.log("[d1-meter]", JSON.stringify({ component: "api", operation: "history", queries:1,mode:"canonical",durationMs:Date.now()-historyStarted,sampleRate:0.01,rowsRead: result.meta.rows_read ?? null, rowsWritten: result.meta.rows_written ?? null }));
   return jsonResponse(request, env, { ok: true, range: `${range.kind}:${range.value}`, aggregated: range.kind === "days", data: result.results.map(serializeObservation) });
 }
 async function getHistoryInfo(request, env) {
-  const row = await env.HISTORY_DB.prepare("SELECT MIN(observed_at) AS first_observation, MAX(observed_at) AS last_observation, COUNT(*) AS total_observations FROM weather_observations").first();
+  const row = await weatherHistoryInfo(env.HISTORY_DB);
   return jsonResponse(request, env, { ok: true, data: row && row.total_observations ? { firstObservation: row.first_observation, lastObservation: row.last_observation, totalObservations: row.total_observations } : null });
 }
 async function getDailyStats(request, env, date) {
@@ -324,16 +411,25 @@ async function getDailyStats(request, env, date) {
   const range = dayRange(date); const data = await aggregateStats(env.HISTORY_DB, range.start, range.end);
   return jsonResponse(request, env, { ok: true, date, timezone: "America/Argentina/Buenos_Aires", data });
 }
+async function closedOrRawDailySummary(database, date, start, end, fullDay) {
+  if (fullDay) {
+    try {
+      const certified = await certifiedDailySummary(database, date, start, end);
+      if (certified) return certified;
+    } catch (error) { console.warn("[daily-summary] certified path unavailable", error?.message || "unknown"); }
+  }
+  return dailySummaryData(database, start, end);
+}
 async function getDailySummary(request, env, url) {
   const date = url.searchParams.get("date") || argentinaDate();
   if (!validPastDate(date)) return badRequest(request, env, "La fecha debe ser YYYY-MM-DD y no puede ser futura.");
   const range = dayRange(date); const isCurrentDay = date === argentinaDate();
   const end = isCurrentDay ? new Date().toISOString() : range.end;
-  const data = await dailySummaryData(env.HISTORY_DB, range.start, end);
+  const data = await closedOrRawDailySummary(env.HISTORY_DB, date, range.start, end, !isCurrentDay);
   const comparisonDate = previousDate(date); const comparisonRange = dayRange(comparisonDate);
   const elapsed = Date.parse(end) - Date.parse(range.start);
   const comparisonEnd = isCurrentDay ? new Date(Date.parse(comparisonRange.start) + elapsed).toISOString() : comparisonRange.end;
-  const comparison = await dailySummaryData(env.HISTORY_DB, comparisonRange.start, comparisonEnd);
+  const comparison = await closedOrRawDailySummary(env.HISTORY_DB, comparisonDate, comparisonRange.start, comparisonEnd, !isCurrentDay);
   return jsonResponse(request, env, { ok: true, date, timezone: ARGENTINA_TIME_ZONE, isCurrentDay, data, comparison: comparison ? { date: comparisonDate, sameElapsed: isCurrentDay, data: comparison } : null });
 }
 async function getCompare(request, env, url) {
@@ -345,7 +441,7 @@ async function getCompare(request, env, url) {
 }
 async function recordAt(database, column, order) { return database.prepare(`SELECT ${column} AS value, observed_at FROM weather_observations WHERE ${column} IS NOT NULL ORDER BY ${column} ${order}, observed_at ASC LIMIT 1`).first(); }
 async function getRecords(request, env) {
-  const info = await env.HISTORY_DB.prepare("SELECT MIN(observed_at) AS first_observation, MAX(observed_at) AS last_observation, COUNT(*) AS total_observations FROM weather_observations").first();
+  const info = await weatherHistoryInfo(env.HISTORY_DB);
   if (!info || !info.total_observations) return jsonResponse(request, env, { ok: true, data: null });
   const [temperatureMax, temperatureMin, gustMax, pressureMax, pressureMin, humidityMax, humidityMin, allData] = await Promise.all([recordAt(env.HISTORY_DB, "temperature", "DESC"), recordAt(env.HISTORY_DB, "temperature", "ASC"), recordAt(env.HISTORY_DB, "wind_gust", "DESC"), recordAt(env.HISTORY_DB, "pressure", "DESC"), recordAt(env.HISTORY_DB, "pressure", "ASC"), recordAt(env.HISTORY_DB, "humidity", "DESC"), recordAt(env.HISTORY_DB, "humidity", "ASC"), statisticData(env.HISTORY_DB, rangeForStatistic("all", "", info))]);
   return jsonResponse(request, env, { ok: true, data: { firstObservation: info.first_observation, lastObservation: info.last_observation, totalObservations: info.total_observations, temperature: { max: temperatureMax && temperatureMax.value, maxAt: temperatureMax && temperatureMax.observed_at, min: temperatureMin && temperatureMin.value, minAt: temperatureMin && temperatureMin.observed_at }, windGust: { max: gustMax && gustMax.value, maxAt: gustMax && gustMax.observed_at }, pressure: { max: pressureMax && pressureMax.value, maxAt: pressureMax && pressureMax.observed_at, min: pressureMin && pressureMin.value, minAt: pressureMin && pressureMin.observed_at }, humidity: { max: humidityMax && humidityMax.value, maxAt: humidityMax && humidityMax.observed_at, min: humidityMin && humidityMin.value, minAt: humidityMin && humidityMin.observed_at }, precipitation: allData && allData.precipitation } });
@@ -374,7 +470,7 @@ function socialScript() { return String.raw`(()=>{
   restoreSession();
 })()`; }
 function isAuthorizedCapture(request, env) { return Boolean(env.ADMIN_TOKEN) && (request.headers.get("Authorization") || "") === `Bearer ${env.ADMIN_TOKEN}`; }
-async function weatherRollupAdmin(request, env, url) { if (!isAuthorizedCapture(request, env)) return jsonResponse(request, env, { ok: false, error: "No autorizado." }, 401); const path = url.pathname; if (request.method === "GET" && path === "/api/admin/weather-rollups/status") return jsonResponse(request, env, { ok: true, data: await readRollupStatus(env.HISTORY_DB) }); if (request.method === "POST" && path === "/api/admin/weather-rollups/backfill") { const result = await runControlledBackfill(env.HISTORY_DB); return jsonResponse(request, env, result, result.conflict ? 409 : 200); } if (request.method === "POST" && path === "/api/admin/weather-rollups/reconcile") { const result = await runControlledReconciliation(env.HISTORY_DB); return jsonResponse(request, env, result, result.conflict ? 409 : 200); } if (request.method === "POST" && path === "/api/admin/weather-rollups/validate") return jsonResponse(request, env, await runControlledValidation(env.HISTORY_DB)); if (request.method === "POST" && path === "/api/admin/weather-rollups/finalize") { const result = await runControlledFinalize(env.HISTORY_DB); return jsonResponse(request, env, result, result.ok ? 200 : 409); } return jsonResponse(request, env, { ok: false, error: "Ruta o metodo no permitido." }, 405); }
+async function weatherRollupAdmin(request, env, url) { if (!isAuthorizedCapture(request, env)) return jsonResponse(request, env, { ok: false, error: "No autorizado." }, 401); const path = url.pathname; if (request.method === "GET" && path === "/api/admin/weather-rollups/status") return jsonResponse(request, env, { ok: true, data: await readRollupStatus(env.HISTORY_DB) }); if (request.method === "POST" && path === "/api/admin/weather-rollups/closed-certification/run") { let body; try { body=await request.json(); } catch { return jsonResponse(request,env,{ok:false,error:"Payload inválido."},400); } if(!body || Object.keys(body).length!==1 || body.mode!=="extraordinary") return jsonResponse(request,env,{ok:false,error:"Payload inválido."},400); const result=await runExtraordinaryClosedCertification(env.HISTORY_DB,env,{idempotencyKey:request.headers.get("Idempotency-Key")}); return jsonResponse(request,env,result,result.ok?200:result.error==="daily_quota_exhausted"?429:400); } if (request.method === "POST" && path === "/api/admin/weather-rollups/backfill") { const result = await runControlledBackfill(env.HISTORY_DB); return jsonResponse(request, env, result, result.conflict ? 409 : 200); } if (request.method === "POST" && path === "/api/admin/weather-rollups/reconcile") { const result = await runControlledReconciliation(env.HISTORY_DB); return jsonResponse(request, env, result, result.conflict ? 409 : 200); } if (request.method === "POST" && path === "/api/admin/weather-rollups/validate") return jsonResponse(request, env, await runControlledValidation(env.HISTORY_DB)); if (request.method === "POST" && path === "/api/admin/weather-rollups/finalize") { const result = await runControlledFinalize(env.HISTORY_DB); return jsonResponse(request, env, result, result.ok ? 200 : 409); } return jsonResponse(request, env, { ok: false, error: "Ruta o metodo no permitido." }, 405); }
 function withCors(request, env, response) { const headers = new Headers(response.headers); corsHeaders(request, env).forEach((value, name) => headers.set(name, value)); return new Response(response.body, { status: response.status, statusText: response.statusText, headers }); }
 async function route(request, env) {
   const url = new URL(request.url);
@@ -389,6 +485,7 @@ async function route(request, env) {
   if (request.method === "POST" && url.pathname === "/api/admin/social-forecast/regenerate") return regenerateSocial(request, env);
   if (request.method === "PUT" && url.pathname === "/api/admin/social-forecast") return saveSocial(request, env);
   if (url.pathname.startsWith("/api/admin/weather-rollups/")) return weatherRollupAdmin(request, env, url);
+  if (request.method === "GET" && url.pathname === "/api/version") return versionResponse(request, env);
   if (request.method === "GET" && url.pathname === "/api/current") return getCurrent(request, env);
   if (request.method === "GET" && url.pathname === "/api/alerts") { try { return withCors(request, env, await alertsResponse(env.HISTORY_DB)); } catch (error) { console.error("[alerts] failure", error?.message || String(error)); return jsonResponse(request, env, { ok: false, alerts: [], error: "temporarily_unavailable" }, 503); } }
   if (request.method === "GET" && url.pathname === "/api/advisories") return advisoriesResponse(request, env);
@@ -407,20 +504,28 @@ async function route(request, env) {
   if (["GET", "POST"].includes(request.method)) return jsonResponse(request, env, { ok: false, error: "Ruta no encontrada." }, 404);
   return jsonResponse(request, env, { ok: false, error: "Método no permitido." }, 405);
 }
-export default { async fetch(request, env) { try { return await route(request, env); } catch (error) { console.error("Error de API histórica:", error instanceof Error ? error.message : "error desconocido"); return jsonResponse(request, env, { ok: false, error: "No fue posible procesar la solicitud." }, 500); } },
+export default { async fetch(request, env, ctx) { try { const path=new URL(request.url).pathname;const component=path==='/api/admin/weather-rollups/closed-certification/run'?'certification-extraordinary':path.startsWith('/api/admin/')?'administrative':'api';const known=new Set(['/api/current','/api/history','/api/history/info','/api/daily-summary','/api/statistics','/api/statistics/info','/api/records','/api/advisories']);const activity=known.has(path)?path:component==='certification-extraordinary'?'extraordinary':component==='administrative'?'admin':'other';const expensive=component==='certification-extraordinary'||['/api/export.csv','/api/statistics','/api/compare'].includes(path);const decision=quotaDecision({mode:quotaMode(env),state:runtimeQuotaState(),component,expensive});if(!decision.allowed)return jsonResponse(request,env,{ok:false,error:'Operación diferida por protección de cuota.',reason:decision.reason},503);return await withPublicApiCache(request,ctx,()=>meteredD1(env.HISTORY_DB,component,activity,db=>route(request,db===env.HISTORY_DB?env:{...env,HISTORY_DB:db}))); } catch (error) { console.error("Error de API histórica:", error instanceof Error ? error.message : "error desconocido"); return jsonResponse(request, env, { ok: false, error: "No fue posible procesar la solicitud." }, 500); } },
   async scheduled(event, env, ctx) {
     if (event.cron === CAPTURE_CRON) {
-      ctx.waitUntil(captureAndMonitorEma(env).then(() => runIncrementalRollupMaintenance(env.HISTORY_DB, env)).then(logRollupMaintenance).catch((error) => console.error("Error de mantenimiento incremental de rollups:", error instanceof Error ? error.message : "error desconocido")));
+      ctx.waitUntil(maintainCaptureRollups(event, env));
       ctx.waitUntil(maintainForecastCache(env.HISTORY_DB, env).catch((error) => console.error("Error de mantenimiento Meteored:", error instanceof Error ? error.message : "error desconocido")));
       return;
     }
+    if (event.cron === CLOSED_CERTIFICATION_CRON) {
+      const decision=quotaDecision({mode:quotaMode(env),state:runtimeQuotaState(),component:'certification',expensive:true});
+      if(!decision.allowed){console.warn('[d1-quota]',JSON.stringify({component:'certification',outcome:'deferred',reason:decision.reason}));return;}
+      ctx.waitUntil(meteredD1(env.HISTORY_DB,'certification','scheduled',db=>runIndependentClosedCertification(db, env, { scheduledTime: event.scheduledTime })).catch((error) => console.error("Error de certificación cerrada:", error instanceof Error ? error.message : "error desconocido")));
+      return;
+    }
     if (event.cron === SMN_CRON) {
-      ctx.waitUntil(ingestSmnAlerts(env).catch((error) => console.error("Error de ingesta SMN:", error instanceof Error ? error.message : "error desconocido")));
+      const ingestion = selectSmnIngestor(env, { legacy: ingestSmnAlerts, v2: ingestSmnV2 });
+      ctx.waitUntil(meteredD1(env.HISTORY_DB,'smn','scheduled',db=>ingestion(db===env.HISTORY_DB?env:{...env,HISTORY_DB:db})).catch((error) => console.error("Error de ingesta SMN:", error instanceof Error ? error.message : "error desconocido")));
       return;
     }
     if (event.cron === SOCIAL_CRON) {
+      const decision=quotaDecision({mode:quotaMode(env),state:runtimeQuotaState(),component:'social',expensive:true});
+      if(!decision.allowed){console.warn('[d1-quota]',JSON.stringify({component:'social',outcome:'deferred',reason:decision.reason}));return;}
       ctx.waitUntil(buildSocialForecast(env.HISTORY_DB, env).then((forecast) => saveSocialForecast(env.HISTORY_DB, forecast)).catch((error) => console.error("Error de pronóstico social:", error instanceof Error ? error.message : "error desconocido")));
-      ctx.waitUntil(runDailyRollupCertification(env.HISTORY_DB, env).then(logRollupMaintenance).catch((error) => console.error("Error de certificación diaria de rollups:", error instanceof Error ? error.message : "error desconocido")));
       return;
     }
     console.error("Cron no reconocido");

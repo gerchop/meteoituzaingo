@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+const script=fileURLToPath(new URL("../scripts/smn-quarantine-cli.mjs",import.meta.url));
+const help=spawnSync(process.execPath,[script,"--help"],{encoding:"utf8"});
+assert.equal(help.status,0);assert.match(help.stdout,/Preflight/);
+const blocked=spawnSync(process.execPath,[script,"--apply","--before=2026-01-01T00:00:00.000Z"],{encoding:"utf8"});
+assert.equal(blocked.status,1);assert.match(blocked.stderr,/SMN_EXPLICIT_AUTHORIZATION_REQUIRED/);
+const conflict=spawnSync(process.execPath,[script,"--apply","--revert"],{encoding:"utf8"});
+assert.equal(conflict.status,1);assert.match(conflict.stderr,/SMN_CONFLICTING_OPERATIONS/);
+console.log("SMN quarantine CLI safety gates: OK");
