@@ -12,6 +12,15 @@
   "bundleBytes": 447275,
   "bundleGzipKiBReportedByWrangler": 100.77,
   "migrationSha256": "ab3f124c3b0e7f20f6113d854629343add2f1102677482fdd49faf4174f50978",
+  "productionWorkerVersion": "c7a75929-e00e-439e-bb02-80bf1448e4ca",
+  "activatedAtUtc": "2026-12-18T18:38:30.392Z",
+  "activatedAtArt": "2026-12-18T15:38:30.392-03:00",
+  "effectiveConfiguration": {
+    "SMN_V2_ENABLED": "false",
+    "SMN_V3_ENABLED": "true",
+    "SMN_V3_INTERVAL_MINUTES": "120",
+    "SMN_V3_CAP_LIMIT": "4"
+  },
   "tests": {
     "smnV3": "PASS",
     "smnV2Regression": "PASS",
@@ -19,5 +28,5 @@
     "version": "PASS",
     "quota": "PASS"
   },
-  "productionChanged": false
+  "productionChanged": true
 }
