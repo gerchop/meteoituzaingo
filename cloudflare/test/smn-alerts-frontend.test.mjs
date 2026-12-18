@@ -39,4 +39,11 @@ assert.equal(
 assert.equal(context.estadoFuenteSmn({ sourceStatus: "unavailable" }).status, "unavailable");
 assert.equal(context.estadoFuenteSmn({ sourceStatus: "unavailable" }).message, "Servicio de alertas temporalmente no disponible.");
 
+assert.match(source.slice(end, end + 5000), /Date\.parse\(alert\.onset\) > Date\.now\(\) \? "Vigente desde" : "Vigente hasta"/,
+  "el frontend distingue alertas futuras de alertas vigentes");
+assert.match(source.slice(end, end + 5000), /if \(source\.status !== "available"\)/,
+  "una alerta conocida se renderiza junto con el aviso de fuente stale");
+assert.doesNotMatch(source.slice(end, end + 5000), /geographicEvidence.*ema|ema.*geographicEvidence/i,
+  "la cobertura municipal parcial no se presenta como confirmaciÃ³n puntual de la EMA");
+
 console.log("smn alerts frontend tests: OK (CAP catalog, source freshness and coverage separation)");

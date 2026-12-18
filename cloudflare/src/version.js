@@ -1,11 +1,11 @@
 import { corsHeaders } from "./cors.js";
 
 export const PRODUCT_VERSION = "1.19.0";
-export const BACKEND_VERSION = "1.19.1";
-export const BACKEND_RELEASE = "RC12-ECO05";
-export const RELEASE_DATE = "2026-12-16";
+export const BACKEND_VERSION = "1.20.0";
+export const BACKEND_RELEASE = "RC13-SMNV3";
+export const RELEASE_DATE = "2026-12-18";
 export const API_CONTRACT_VERSION = "1";
-export const SCHEMA_COMPATIBILITY = "0001-0023";
+export const SCHEMA_COMPATIBILITY = "0001-0024";
 
 export function versionResponse(request, env) {
   const metadata = env?.CF_VERSION_METADATA;

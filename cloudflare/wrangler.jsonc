@@ -16,9 +16,12 @@
     "ROLLUP_EXTRAORDINARY_CERTIFICATION_ENABLED": "true",
     "D1_QUOTA_PROTECTION_MODE": "observe",
     "EMA_EMAIL_NOTIFICATIONS_ENABLED": "true",
-    "SMN_V2_ENABLED": "true",
+    "SMN_V2_ENABLED": "false",
     "SMN_V2_SOURCE_ID": "smn-rss-annual",
-    "SMN_V2_SOURCE_ACCREDITED": "true"
+    "SMN_V2_SOURCE_ACCREDITED": "true",
+    "SMN_V3_ENABLED": "true",
+    "SMN_V3_INTERVAL_MINUTES": "120",
+    "SMN_V3_CAP_LIMIT": "4"
   },
   "triggers": {
     "crons": ["*/10 * * * *", "5,15,25,35,45,55 * * * *", "11 3 * * *", "27 3 * * *"]
