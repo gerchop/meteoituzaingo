@@ -11,7 +11,7 @@
   "bundleSha256": "6e95c9f1179f81c6ea469c5ff5fff9a1358304f85011f5fe9dcfe9a8c821c934",
   "bundleBytes": 447051,
   "bundleGzipBytesReportedByWrangler": 103117,
-  "migrationSha256": "ae8de99df50349e5594db4274cd0e03c091648f0d4f27a6fada4558e698d7069",
+  "migrationSha256": "ab3f124c3b0e7f20f6113d854629343add2f1102677482fdd49faf4174f50978",
   "tests": {
     "smnV3": "PASS",
     "smnV2Regression": "PASS",
