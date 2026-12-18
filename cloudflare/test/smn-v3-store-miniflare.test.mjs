@@ -19,6 +19,11 @@ try {
   const sql = (await readFile(new URL("../migrations/0024_add_smn_v3_snapshot.sql", import.meta.url), "utf8")).replace(/^--.*$/gm, "");
   await db.batch(sql.split(";").map((statement) => statement.trim()).filter(Boolean).map((statement) => db.prepare(statement)));
   const now = Date.parse("2026-12-18T15:00:00Z");
+  await db.prepare("INSERT INTO smn_origin_control(origin,retry_after,updated_at) VALUES('ssl.smn.gob.ar',?,?)")
+    .bind(new Date(now + 3600000).toISOString(), new Date(now).toISOString()).run();
+  const emptyState = await loadSmnV3SourceState(db);
+  assert.equal(emptyState.id, null); assert.equal(emptyState.origin_retry_after, new Date(now + 3600000).toISOString(),
+    "the first V3 cycle inherits shared cooldown before source state exists");
   const [first, concurrent] = await Promise.all([
     acquireSmnV3Lease(db, { now, owner: "owner-a" }),
     acquireSmnV3Lease(db, { now, owner: "owner-b" })
@@ -32,7 +37,7 @@ try {
     tombstones: {},
     alerts: { "urn:oid:one": { identifier: "urn:oid:one", sender: "smn@smn.gob.ar", sent: "2026-12-18T14:00:00Z", msgType: "Alert", references: [], sourceUrl: "https://official.test/one.xml", infos: [{ infoIndex: 0, event: "Tormentas", severity: "Moderate", urgency: "Immediate", certainty: "Likely", effective: null, onset: "2026-12-18T14:00:00Z", expires: "2026-12-19T00:00:00Z", headline: "Tormentas", description: "Oficial", instruction: "Precaución", coverageStatus: "ema_confirmed", coverage: [{ status: "ema_confirmed" }] }] } }
   };
-  const persisted = await persistSmnV3Cycle(db, lease, { snapshot, source: { status: "available", success: true, revalidated: true, changed: 1 }, candidateCount: 1, now: now + 2000 });
+  const persisted = await persistSmnV3Cycle(db, lease, { snapshot, source: { status: "available", success: true, revalidated: true, changed: 1, origin: "ssl.smn.gob.ar" }, candidateCount: 1, now: now + 2000 });
   assert.ok(persisted.statements >= 4); assert.equal(Object.keys((await loadSmnV3Snapshot(db)).alerts).length, 1);
   const api = await alertsResponseV3(db, now + 3000); const body = await api.json();
   assert.equal(api.status, 200); assert.equal(body.alerts.length, 1); assert.equal(body.sourceStatus, "available");

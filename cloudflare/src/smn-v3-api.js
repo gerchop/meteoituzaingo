@@ -9,7 +9,7 @@ export async function alertsResponseV3(database, now = Date.now()) {
       FROM smn_v3_alert_snapshot WHERE expires_at>? ORDER BY onset_at,expires_at,identifier,info_index`).bind(stamp).all(),
     database.prepare(`SELECT state.*,
       (SELECT retry_after FROM smn_origin_control WHERE origin='ssl.smn.gob.ar') AS origin_retry_after
-      FROM smn_v3_source_state state WHERE state.id=1`).first()
+      FROM (SELECT 1 AS id) seed LEFT JOIN smn_v3_source_state state ON state.id=seed.id`).first()
   ]);
   const lastRevalidated = Date.parse(state?.last_revalidated_at || "");
   const retryAfterValue = [state?.retry_after, state?.origin_retry_after]

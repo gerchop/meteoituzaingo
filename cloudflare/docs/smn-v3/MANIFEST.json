@@ -8,9 +8,9 @@
   "enabledByDefault": true,
   "providerRequestsExecuted": 0,
   "remoteD1QueriesExecuted": 0,
-  "bundleSha256": "dd6d0ae5c7c4ae5c759f2c4edff5bc8e4e5ddc14b58d210b7e3916b653438e7d",
-  "bundleBytes": 447205,
-  "bundleGzipKiBReportedByWrangler": 100.74,
+  "bundleSha256": "7a0801f71e111aebb98afee8a8de296ab0335515ced56cb98f7b7e017677a1e3",
+  "bundleBytes": 447275,
+  "bundleGzipKiBReportedByWrangler": 100.77,
   "migrationSha256": "ab3f124c3b0e7f20f6113d854629343add2f1102677482fdd49faf4174f50978",
   "tests": {
     "smnV3": "PASS",
