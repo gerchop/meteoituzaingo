@@ -52,7 +52,7 @@ export function transitionEmaHealth(previous, latestObservedAt, captureHealth, n
   const recovered = prior.dataFreshness === "STALE" && validTime(freshness.latestObservedAt) > validTime(prior.latestObservedAt);
   return { state: base, events: recovered ? [event("RECOVERY", prior.currentIncidentId, freshness.latestObservedAt, now, captureHealth)] : [] };
 }
-export function classifyCaptureError(error) { const message = String(error?.message || ""); if (/respondió 401|respondió 403/.test(message)) return "WEATHER_AUTH"; if (/Weather\.com respondió/.test(message)) return "WEATHER_HTTP"; if (/timestamp|observación|métrica/.test(message)) return "WEATHER_PAYLOAD"; return "CAPTURE_ERROR"; }
+export function classifyCaptureError(error) { if (["WEATHER_CONFIG","WEATHER_AUTH","WEATHER_TIMEOUT","WEATHER_NETWORK","WEATHER_HTTP","WEATHER_JSON","WEATHER_PAYLOAD","D1_WRITE","CAPTURE_ERROR"].includes(error?.captureCategory)) return error.captureCategory; const message = String(error?.message || ""); if (/respondió 401|respondió 403/.test(message)) return "WEATHER_AUTH"; if (/Weather\.com respondió/.test(message)) return "WEATHER_HTTP"; if (/timestamp|observación|métrica/.test(message)) return "WEATHER_PAYLOAD"; return "CAPTURE_ERROR"; }
 
 export async function monitorEmaHealth(database, { now = iso(Date.now()), captureHealth = "UNKNOWN", captureError = null } = {}) {
   const [current, maximum] = await Promise.all([database.prepare("SELECT * FROM ema_health_state WHERE id = 1").first(), database.prepare("SELECT MAX(observed_at) AS observed_at FROM weather_observations").first()]);

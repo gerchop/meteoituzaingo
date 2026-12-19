@@ -127,16 +127,31 @@ function coverageForRange(observations, start, end) {
   return { expectedObservations, percentage, level: percentage >= STATISTICS_COVERAGE_GOOD ? "good" : percentage >= STATISTICS_COVERAGE_PARTIAL ? "partial" : "insufficient" };
 }
 
-export async function captureWeatherObservation(env) {
-  const observation = await fetchWeatherObservation(env);
-  const outcome = await insertObservation(env.HISTORY_DB, observation);
+export async function captureWeatherObservation(env, options = {}) {
+  const observation = await fetchWeatherObservation(env, options);
+  let outcome;
+  try { outcome = await insertObservation(env.HISTORY_DB, observation); }
+  catch { const error = new Error("D1_WRITE"); error.captureCategory = "D1_WRITE"; error.capturePhase = "persistence"; error.observedAt = observation.observedAt; error.acquisition = observation.acquisition; throw error; }
   console.log(outcome.inserted ? `Captura almacenada: ${outcome.observedAt}` : `Duplicado ignorado: ${outcome.observedAt}`);
-  return outcome;
+  return { ...outcome, acquisition: observation.acquisition };
 }
-async function captureAndMonitorEma(env) {
+export async function captureAndMonitorEma(env, { fetcher = fetch, now = Date.now, logger = console.log } = {}) {
+  const executedAt = new Date(now()).toISOString(); const started = now();
   let captureHealth = "OK"; let captureError = null; let outcome = null;
-  try { outcome = await meteredD1(env.HISTORY_DB,'capture','scheduled',db=>captureWeatherObservation(db===env.HISTORY_DB?env:{...env,HISTORY_DB:db})); } catch (error) { captureHealth = "ERROR"; captureError = error; console.error("Error de captura programada:", classifyCaptureError(error)); }
-  try { await meteredD1(env.HISTORY_DB,'ema','health',db=>monitorEmaHealth(db, { captureHealth, captureError })); } catch (error) { console.error("Error de monitor EMA:", classifyCaptureError(error)); }
+  try { outcome = await meteredD1(env.HISTORY_DB,'capture','scheduled',db=>captureWeatherObservation(db===env.HISTORY_DB?env:{...env,HISTORY_DB:db},{fetcher,now})); } catch (error) { captureHealth = "ERROR"; captureError = error; console.error("Error de captura programada:", classifyCaptureError(error)); }
+  let ema = null;
+  try { ema = await meteredD1(env.HISTORY_DB,'ema','health',db=>monitorEmaHealth(db, { now: new Date(now()).toISOString(), captureHealth, captureError })); } catch (error) { console.error("Error de monitor EMA:", classifyCaptureError(error)); }
+  const latest = ema?.state?.latestObservedAt || null; const received = outcome?.observedAt || captureError?.observedAt || null;
+  const older = Number.isFinite(Date.parse(received || "")) && Number.isFinite(Date.parse(latest || "")) && Date.parse(received) < Date.parse(latest);
+  const result = captureError ? "failed" : older ? "older_than_latest" : outcome?.inserted ? "inserted" : "duplicate";
+  logger("[weather-capture]", JSON.stringify({ event: "weather_capture", executedAt, workerVersion: env.CF_VERSION_METADATA?.id || null,
+    phase: captureError?.capturePhase || outcome?.acquisition?.phase || "complete", result,
+    category: captureError ? classifyCaptureError(captureError) : null, httpStatus: captureError?.httpStatus ?? outcome?.acquisition?.httpStatus ?? null,
+    acquisitionDurationMs: captureError?.durationMs ?? outcome?.acquisition?.durationMs ?? null, observedAt: received,
+    observationAgeMs: Number.isFinite(Date.parse(received || "")) ? Math.max(0, now() - Date.parse(received)) : null,
+    persistence: captureError?.captureCategory === "D1_WRITE" ? "failed" : outcome?.inserted ? "inserted" : outcome ? "duplicate" : "not_attempted",
+    duplicate: outcome ? !outcome.inserted : null, olderThanLatest: received ? older : null,
+    d1: outcome?.d1 || { rowsRead: null, rowsWritten: null }, durationMs: Math.max(0, now() - started) }));
   return { captureHealth, outcome };
 }
 
@@ -510,7 +525,7 @@ async function route(request, env) {
   if (request.method === "GET" && url.pathname === "/api/compare") return getCompare(request, env, url);
   if (request.method === "GET" && url.pathname === "/api/records") return getRecords(request, env);
   if (request.method === "GET" && url.pathname === "/api/export.csv") return exportCsv(request, env, url);
-  if (request.method === "POST" && url.pathname === "/api/admin/capture") { if (!isAuthorizedCapture(request, env)) return jsonResponse(request, env, { ok: false, error: "No autorizado." }, 401); const outcome = await captureWeatherObservation(env); return jsonResponse(request, env, { ok: true, data: outcome }, outcome.inserted ? 201 : 200); }
+  if (request.method === "POST" && url.pathname === "/api/admin/capture") { if (!isAuthorizedCapture(request, env)) return jsonResponse(request, env, { ok: false, error: "No autorizado." }, 401); const outcome = await captureWeatherObservation(env); const { acquisition: _acquisition, d1: _d1, ...publicOutcome } = outcome; return jsonResponse(request, env, { ok: true, data: publicOutcome }, outcome.inserted ? 201 : 200); }
   if (["GET", "POST"].includes(request.method)) return jsonResponse(request, env, { ok: false, error: "Ruta no encontrada." }, 404);
   return jsonResponse(request, env, { ok: false, error: "Método no permitido." }, 405);
 }

@@ -1,8 +1,8 @@
 import { corsHeaders } from "./cors.js";
 
 export const PRODUCT_VERSION = "1.19.0";
-export const BACKEND_VERSION = "1.20.0";
-export const BACKEND_RELEASE = "RC13-SMNV3";
+export const BACKEND_VERSION = "1.20.1";
+export const BACKEND_RELEASE = "RC14-CAPTURE";
 export const RELEASE_DATE = "2026-12-18";
 export const API_CONTRACT_VERSION = "1";
 export const SCHEMA_COMPATIBILITY = "0001-0024";

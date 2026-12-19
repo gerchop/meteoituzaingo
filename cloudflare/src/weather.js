@@ -1,5 +1,13 @@
 const WEATHER_ENDPOINT = "https://api.weather.com/v2/pws/observations/current";
+export const WEATHER_TIMEOUT_MS = 8000;
 const DIRECTIONS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO"];
+
+export class WeatherAcquisitionError extends Error {
+  constructor(category, phase, { status = null, durationMs = null } = {}) {
+    super(category); this.name = "WeatherAcquisitionError"; this.captureCategory = category;
+    this.capturePhase = phase; this.httpStatus = status; this.durationMs = durationMs;
+  }
+}
 
 function finiteOrNull(value) { return Number.isFinite(value) ? value : null; }
 
@@ -27,10 +35,29 @@ export function normalizeWeatherObservation(payload) {
   };
 }
 
-export async function fetchWeatherObservation(env) {
-  if (!env.WEATHER_API_KEY) throw new Error("WEATHER_API_KEY no está configurado");
+export async function fetchWeatherObservation(env, { fetcher = fetch, now = Date.now, timeoutMs = WEATHER_TIMEOUT_MS } = {}) {
+  const started = now();
+  const fail = (category, phase, details = {}) => new WeatherAcquisitionError(category, phase, { durationMs: Math.max(0, now() - started), ...details });
+  if (!env.WEATHER_API_KEY || !env.WEATHER_STATION_ID) throw fail("WEATHER_CONFIG", "config");
   const params = new URLSearchParams({ stationId: env.WEATHER_STATION_ID, format: "json", units: "m", numericPrecision: "decimal", apiKey: env.WEATHER_API_KEY });
-  const response = await fetch(`${WEATHER_ENDPOINT}?${params.toString()}`);
-  if (!response.ok) throw new Error(`Weather.com respondió ${response.status}`);
-  return normalizeWeatherObservation(await response.json());
+  const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    let response;
+    try { response = await fetcher(`${WEATHER_ENDPOINT}?${params.toString()}`, { signal: controller.signal }); }
+    catch (error) {
+      throw fail(error?.name === "AbortError" ? "WEATHER_TIMEOUT" : error instanceof TypeError ? "WEATHER_NETWORK" : "CAPTURE_ERROR", "fetch");
+    }
+    if (!response.ok) throw fail([401, 403].includes(response.status) ? "WEATHER_AUTH" : "WEATHER_HTTP", "http", { status: response.status });
+    let text;
+    try { text = await response.text(); }
+    catch (error) {
+      throw fail(error?.name === "AbortError" ? "WEATHER_TIMEOUT" : error instanceof TypeError ? "WEATHER_NETWORK" : "CAPTURE_ERROR", "body");
+    }
+    let payload;
+    try { payload = JSON.parse(text); } catch { throw fail("WEATHER_JSON", "json"); }
+    try {
+      const observation = normalizeWeatherObservation(payload);
+      return { ...observation, acquisition: { phase: "complete", result: "received", httpStatus: response.status, durationMs: Math.max(0, now() - started) } };
+    } catch (error) { throw fail("WEATHER_PAYLOAD", /timestamp/i.test(String(error?.message || "")) ? "validation" : "normalization"); }
+  } finally { clearTimeout(timer); }
 }

@@ -4,10 +4,12 @@ export async function insertObservation(database, observation) {
     observed_at, temperature, feels_like, humidity, pressure, wind_speed, wind_gust,
     wind_direction, wind_direction_degrees, precip_rate, precip_total, dew_point,
     weather_condition, created_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  RETURNING observed_at`)
     .bind(observation.observedAt, observation.temperature, observation.feelsLike, observation.humidity, observation.pressure, observation.windSpeed, observation.windGust, observation.windDirection, observation.windDirectionDegrees, observation.precipRate, observation.precipTotal, observation.dewPoint, observation.weatherCondition, createdAt)
-    .run();
-  return { inserted: result.meta.changes === 1, observedAt: observation.observedAt };
+    .all();
+  return { inserted: result.results?.length === 1, observedAt: observation.observedAt,
+    d1: { rowsRead: result.meta?.rows_read ?? null, rowsWritten: result.meta?.rows_written ?? null } };
 }
 
 export function serializeObservation(row) {
