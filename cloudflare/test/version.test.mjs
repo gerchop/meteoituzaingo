@@ -9,7 +9,7 @@ const body = await response.json();
 assert.equal(response.status, 200);
 assert.equal(response.headers.get("Access-Control-Allow-Origin"), "https://gerchop.github.io");
 assert.equal(response.headers.get("Cache-Control"), "public, max-age=300");
-assert.deepEqual(body, { ok: true, productVersion: "1.19.0", backendVersion: "1.20.1", release: "RC14-CAPTURE", buildId: "version-id", releaseDate: "2026-12-18", apiContractVersion: "1", schemaCompatibility: "0001-0024" });
+assert.deepEqual(body, { ok: true, productVersion: "1.19.0", backendVersion: "1.21.0", release: "RC15-SMN-IFRC", buildId: "version-id", releaseDate: "2026-12-21", apiContractVersion: "1", schemaCompatibility: "0001-0024" });
 assert.equal((await versionResponse(request, {}).json()).buildId, null);
 assert.doesNotMatch(JSON.stringify(body), /account|database|token|secret/i);
 const indexSource = await readFile(new URL("../src/index.js", import.meta.url), "utf8");

@@ -1,0 +1,73 @@
+{
+  "release": "RC15-SMN-IFRC",
+  "backendVersion": "1.21.0",
+  "frontendVersion": "1.19.0",
+  "schemaCompatibility": "0001-0024",
+  "baselineCommit": "974d654eb158479ef45b9889c74296e33ac3d8e4",
+  "baselineWorkerVersion": "a3ad78d7-c675-4c25-b618-11aaa9fb2c48",
+  "phase1WorkerVersion": "1a419da0-92c4-4de6-8435-ae61281c0a3f",
+  "finalWorkerVersion": "29d0cce4-5c35-47da-ba2f-de55a00bea98",
+  "productionSourceMode": "ifrc",
+  "intervalMinutes": 20,
+  "nominalProviderRequestsPerUtcDay": 72,
+  "migrationsApplied": [],
+  "bundle": {
+    "sha256": "C870BF74CEC93EF532A85EE4208F810FE9F5960529CF8028A81E681692C8CAC5",
+    "sourceMapSha256": "58D4DF1B8818B6765CF4AF5BD4EB539528B4403860D16812AC6CA7D686458F31",
+    "rawBytes": 465709,
+    "wranglerUploadBytes": 465704,
+    "wranglerGzipBytes": 108124
+  },
+  "primaryFiles": {
+    "cloudflare/src/smn-v3-ifrc.js": "668356BEAFCEC0D7FA6F07779DE64416DCA7F7A774861CA3AC7D942D530919BF",
+    "cloudflare/src/smn-v3-ingestion.js": "82871CA5AC2764E3668D29309C91C5966B79A51E3245881DC5126F6585F30F52",
+    "cloudflare/src/smn-v3-store.js": "A9F55C0845B318BA4D217098BC7421F71D3CE0A1828400FA4DB3C38F454C7499",
+    "cloudflare/src/smn-v3-api.js": "A51E6B211B094DF1746903B06CBC0FCB5FC127F734808A9F589CAD3D0D5CFBBC",
+    "cloudflare/src/index.js": "E544DCDF5B16632E51CA6C854557F0C1B244552760A33043E0EA49D92ECAA169",
+    "cloudflare/wrangler.jsonc": "641DD959958AD7FBFF8F29E61A1B2C1B72AAAD7877E25B4049CBDBC26B41054A",
+    "cloudflare/package-lock.json": "CF4351C2B9B5EF29D42177A9292A68C28D27BC77EFDADCCA5D79C5E323889E33",
+    "smn-collector/collector.py": "87502D1CAAA5CF7C9A78B686ACFBB834EED2C3BAC55143D8078E72A4D531B8D0"
+  },
+  "realEvidence": {
+    "path": "evidence/ifrc-buenos-aires-active-2026-12-21.json",
+    "sha256": "812C9AFAD978A253A3AF94BC8EF68225ACCD8671B4F14EAF8AF8F53ACF760188"
+  },
+  "validation": {
+    "npmTest": "PASS",
+    "smnV3Suite": "PASS",
+    "versionTest": "PASS",
+    "nodeCheck": "PASS",
+    "gitDiffCheck": "PASS",
+    "wranglerDryRun": "PASS",
+    "firstNaturalIfrcCycle": "PASS",
+    "firstNaturalIfrcCycleAt": "2026-12-21T18:25:21.377Z",
+    "firstNaturalIfrcDocuments": 2,
+    "firstNaturalIfrcRelevantAlerts": 0,
+    "observedNaturalGenerations": 14,
+    "latestNaturalCycleAt": "2026-12-22T00:15:21.100Z",
+    "latestNaturalDocuments": 17,
+    "latestSnapshotAlerts": 1,
+    "realApplicableAlert": {
+      "identifier": "urn:oid:2.49.0.1.32.0.2026.12.21.23.51.00",
+      "event": "TORMENTAS FUERTES",
+      "severity": "Severe",
+      "future": true,
+      "coverage": "municipality_full",
+      "apiProjection": "PASS"
+    },
+    "publicApis": "PASS_HTTP_200",
+    "ema": "FRESH_OK",
+    "incremental": "PASS",
+    "directSmnOriginUnchangedSince": "2026-12-18T14:25:22.555Z",
+    "coverageStatus": "partial",
+    "globalCloudflareAnalytics": "UNAVAILABLE_NO_READONLY_TOKEN"
+  },
+  "recovery": {
+    "disable": "set SMN_V3_SOURCE_MODE=smn and SMN_V3_INTERVAL_MINUTES=120, then deploy validated RC15 code",
+    "baselineWorkerVersion": "a3ad78d7-c675-4c25-b618-11aaa9fb2c48",
+    "preserveSchema": "0024",
+    "preserveSnapshotAndTombstones": true
+  },
+  "productionMutations": ["Worker deployments only"],
+  "secretsIncluded": false
+}

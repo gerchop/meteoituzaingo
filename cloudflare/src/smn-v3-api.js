@@ -1,15 +1,16 @@
 const FRESH_MS = 4 * 60 * 60 * 1000;
 const iso = (value = Date.now()) => new Date(value).toISOString();
 
-export async function alertsResponseV3(database, now = Date.now()) {
+export async function alertsResponseV3(database, now = Date.now(), { sourceMode = "smn" } = {}) {
   const stamp = iso(now);
+  const origin = sourceMode === "ifrc" ? "alerthub-api.ifrc.org" : "ssl.smn.gob.ar";
   const [rows, state] = await Promise.all([
     database.prepare(`SELECT identifier,event,severity,urgency,certainty,effective_at AS effective,onset_at AS onset,
       expires_at AS expires,headline,description,instruction,coverage_status AS geographicEvidence,sent_at AS sent
       FROM smn_v3_alert_snapshot WHERE expires_at>? ORDER BY onset_at,expires_at,identifier,info_index`).bind(stamp).all(),
     database.prepare(`SELECT state.*,
-      (SELECT retry_after FROM smn_origin_control WHERE origin='ssl.smn.gob.ar') AS origin_retry_after
-      FROM (SELECT 1 AS id) seed LEFT JOIN smn_v3_source_state state ON state.id=seed.id`).first()
+      (SELECT retry_after FROM smn_origin_control WHERE origin=?) AS origin_retry_after
+      FROM (SELECT 1 AS id) seed LEFT JOIN smn_v3_source_state state ON state.id=seed.id`).bind(origin).first()
   ]);
   const lastRevalidated = Date.parse(state?.last_revalidated_at || "");
   const retryAfterValue = [state?.retry_after, state?.origin_retry_after]
@@ -37,6 +38,7 @@ export async function alertsResponseV3(database, now = Date.now()) {
     source: {
       name: "Servicio Meteorológico Nacional (SMN)", url: "https://www.smn.gob.ar/alertas",
       status: sourceStatus, connectivity: sourceStatus,
+      distributor: sourceMode === "ifrc" ? { name: "IFRC Alert Hub", url: "https://alerthub.ifrc.org/" } : null,
       freshness: sourceStatus === "available" ? "fresh" : "stale",
       ingestionStatus: retryAfterValue && Date.parse(retryAfterValue) > now ? "cooldown" : state?.last_error_code ? "degraded" : "healthy",
       lastSuccessAt: state?.last_success_at || null,

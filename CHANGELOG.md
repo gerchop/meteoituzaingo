@@ -1,5 +1,11 @@
 # Changelog
 
+## Backend v1.21.0 - RC15-SMN-IFRC
+
+- Incorpora adquisiciÃ³n automÃ¡tica opt-in de alertas oficiales SMN normalizadas por IFRC Alert Hub, con procedencia estricta, geografÃ­a municipal, Alert/Update/Cancel, referencias, alertas futuras y vencimiento.
+- Mantiene fuentes mutuamente excluyentes, intervalo persistente, timeout, cooldown por origen, lease/fencing y cobertura territorial conservadora; no agrega migraciones, crons, consultas por visitante ni cambios de frontend.
+- Conserva frontend y producto 1.19.0, contrato API 1 y compatibilidad de esquema 0001-0024.
+
 ## v1.19.0 - Notificaciones operativas EMA
 
 - Activa en `RC11-EMA` las notificaciones por correo para incidentes EMA nuevos, después de validar un único envío real y limpiar de forma controlada el outbox histórico.

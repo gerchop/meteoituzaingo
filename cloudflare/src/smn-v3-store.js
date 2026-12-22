@@ -32,10 +32,10 @@ export async function releaseSmnV3Lease(db, lease, now = Date.now()) {
   return Number(result.meta?.changes || 0) === 1;
 }
 
-export async function loadSmnV3SourceState(db) {
+export async function loadSmnV3SourceState(db, origin = "ssl.smn.gob.ar") {
   return db.prepare(`SELECT state.*,
-    (SELECT retry_after FROM smn_origin_control WHERE origin='ssl.smn.gob.ar') AS origin_retry_after
-    FROM (SELECT 1 AS id) seed LEFT JOIN smn_v3_source_state state ON state.id=seed.id`).first();
+    (SELECT retry_after FROM smn_origin_control WHERE origin=?) AS origin_retry_after
+    FROM (SELECT 1 AS id) seed LEFT JOIN smn_v3_source_state state ON state.id=seed.id`).bind(origin).first();
 }
 
 export async function loadSmnV3Snapshot(db) {
@@ -128,8 +128,9 @@ export async function persistSmnV3Cycle(db, lease, {
         WHERE origin=? AND ${GUARD}`).bind(stamp, source.origin, lease.owner, lease.fence, stamp));
     }
   }
-  statements.push(db.prepare(`UPDATE smn_v3_source_state SET generation=?,source_status=?,coverage_status=?,etag=COALESCE(?,etag),last_modified=COALESCE(?,last_modified),retry_after=?,last_attempt_at=?,last_revalidated_at=CASE WHEN ? THEN ? ELSE last_revalidated_at END,last_success_at=CASE WHEN ? THEN ? ELSE last_success_at END,last_useful_sync_at=CASE WHEN ?>0 THEN ? ELSE last_useful_sync_at END,last_error_code=?,current_candidate_count=?,current_pending_count=?,updated_at=? WHERE id=1 AND lease_owner=? AND lease_fence=? AND lease_until>?`)
-    .bind(snapshot.generation, source.status, coverageStatus, source.etag || null, source.lastModified || null, source.retryAfter || null,
+  statements.push(db.prepare(`UPDATE smn_v3_source_state SET generation=?,source_status=?,coverage_status=?,etag=COALESCE(?,etag),last_modified=COALESCE(?,last_modified),retry_after=CASE WHEN ? THEN ? ELSE retry_after END,last_attempt_at=?,last_revalidated_at=CASE WHEN ? THEN ? ELSE last_revalidated_at END,last_success_at=CASE WHEN ? THEN ? ELSE last_success_at END,last_useful_sync_at=CASE WHEN ?>0 THEN ? ELSE last_useful_sync_at END,last_error_code=?,current_candidate_count=?,current_pending_count=?,updated_at=? WHERE id=1 AND lease_owner=? AND lease_fence=? AND lease_until>?`)
+    .bind(snapshot.generation, source.status, coverageStatus, source.etag || null, source.lastModified || null,
+      source.updateStateRetryAfter === false ? 0 : 1, source.retryAfter || null,
       stamp, source.revalidated ? 1 : 0, stamp, source.success ? 1 : 0, stamp, Number(source.changed || 0), stamp,
       source.error || null, candidateCount, pendingCount, stamp, lease.owner, lease.fence, stamp));
   const results = await db.batch(statements);

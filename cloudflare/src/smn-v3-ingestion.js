@@ -1,6 +1,7 @@
 import { capBoundaryPolygons } from "./smn-v2-geography.js";
 import { applyCapDocuments } from "./smn-v3-snapshot.js";
 import { synchronizeSmnV3 } from "./smn-v3-sync.js";
+import { acquireIfrcSmnAlerts, IFRC_GRAPHQL_URL } from "./smn-v3-ifrc.js";
 import {
   acquireSmnV3Lease, loadSmnV3DocumentStates, loadSmnV3Snapshot, loadSmnV3SourceState,
   loadSmnV3Tombstones, persistSmnV3Cycle, releaseSmnV3Lease, renewSmnV3Lease
@@ -19,6 +20,16 @@ export function smnV3ScheduledSlot(scheduledTime) {
   return Number.isFinite(date.getTime()) && date.getUTCMinutes() === 5 && date.getUTCHours() % 2 === 0;
 }
 
+export function smnV3SourceMode(env = {}) {
+  if (env.SMN_V3_ENABLED !== "true") return "disabled";
+  const mode = env.SMN_V3_SOURCE_MODE || "smn";
+  return ["ifrc", "smn"].includes(mode) ? mode : "disabled";
+}
+
+export function smnV3ShouldRun(scheduledTime, env = {}) {
+  return smnV3SourceMode(env) === "ifrc" || smnV3ScheduledSlot(scheduledTime);
+}
+
 export function smnV3Due(state, { now = Date.now(), intervalMs = DEFAULT_INTERVAL_MS } = {}) {
   const retry = Math.max(Date.parse(state?.retry_after || "") || 0, Date.parse(state?.origin_retry_after || "") || 0);
   if (Number.isFinite(retry) && retry > now) return false;
@@ -31,26 +42,32 @@ export async function ingestSmnV3(env, {
   controls = { acquireSmnV3Lease, renewSmnV3Lease, releaseSmnV3Lease },
   store = { loadSmnV3SourceState, loadSmnV3Snapshot, loadSmnV3DocumentStates, loadSmnV3Tombstones, persistSmnV3Cycle }
 } = {}) {
-  if (env?.SMN_V3_ENABLED !== "true") return { status: "disabled", processed: 0 };
+  const sourceMode = smnV3SourceMode(env);
+  if (sourceMode === "disabled") return { status: "disabled", processed: 0 };
   const wallStartedAt = Date.now();
   const cycleNow = () => now + Math.max(0, Date.now() - wallStartedAt);
   const db = env.HISTORY_DB;
-  const intervalMs = boundedInteger(env.SMN_V3_INTERVAL_MINUTES, 120, 60, 1440) * 60000;
+  const useIfrc = sourceMode === "ifrc";
+  const origin = useIfrc ? new URL(IFRC_GRAPHQL_URL).hostname : new URL(sourceUrl).hostname;
+  const intervalMs = boundedInteger(env.SMN_V3_INTERVAL_MINUTES, useIfrc ? 20 : 120, useIfrc ? 10 : 60, 1440) * 60000;
   const capLimit = boundedInteger(env.SMN_V3_CAP_LIMIT, 4, 1, 4);
-  let state = await store.loadSmnV3SourceState(db);
-  if (!smnV3Due(state, { now, intervalMs })) return { status: "not_due", processed: 0, nextRetryAt: state?.retry_after || null };
+  let state = await store.loadSmnV3SourceState(db, origin);
+  const dueState = () => useIfrc ? { ...state, retry_after: null } : state;
+  if (!smnV3Due(dueState(), { now, intervalMs })) return { status: "not_due", processed: 0, nextRetryAt: useIfrc ? state?.origin_retry_after || null : state?.retry_after || state?.origin_retry_after || null };
   let lease = await controls.acquireSmnV3Lease(db, { now });
   if (!lease) return { status: "locked", processed: 0 };
   try {
-    state = await store.loadSmnV3SourceState(db);
-    if (!smnV3Due(state, { now, intervalMs })) return { status: "not_due", processed: 0, nextRetryAt: state?.retry_after || null };
+    state = await store.loadSmnV3SourceState(db, origin);
+    if (!smnV3Due(dueState(), { now, intervalMs })) return { status: "not_due", processed: 0, nextRetryAt: useIfrc ? state?.origin_retry_after || null : state?.retry_after || state?.origin_retry_after || null };
     let snapshot = await store.loadSmnV3Snapshot(db);
-    const result = await synchronizeSmnV3({
-      sourceUrl, snapshot, fetcher, now, capLimit,
-      cache: { etag: state?.etag, lastModified: state?.last_modified },
-      candidateStateLoader: (urls) => store.loadSmnV3DocumentStates(db, urls),
-      parseOptions: { municipality: capBoundaryPolygons() }
-    });
+    const result = useIfrc
+      ? await acquireIfrcSmnAlerts({ fetcher, now, options: { municipality: capBoundaryPolygons() } })
+      : await synchronizeSmnV3({
+        sourceUrl, snapshot, fetcher, now, capLimit,
+        cache: { etag: state?.etag, lastModified: state?.last_modified },
+        candidateStateLoader: (urls) => store.loadSmnV3DocumentStates(db, urls),
+        parseOptions: { municipality: capBoundaryPolygons() }
+      });
     lease = await controls.renewSmnV3Lease(db, lease, { now: cycleNow() });
     if (!lease) throw new Error("SMN_V3_LEASE_LOST");
     const identities = result.documents?.flatMap((document) => [document.identifier, ...(document.references || [])]).filter(Boolean) || [];
@@ -59,25 +76,46 @@ export async function ingestSmnV3(env, {
       ? applyCapDocuments(snapshot, result.documents, { synchronizedAt: iso(now) })
       : { snapshot, changed: 0 };
     snapshot = applied.snapshot;
+    let documentResults = result.documentResults || [];
+    if (useIfrc && documentResults.length) {
+      const previous = await store.loadSmnV3DocumentStates(db, documentResults.map((entry) => entry.sourceUrl));
+      documentResults = documentResults.filter((entry) => previous.get(entry.sourceUrl)?.rss_signature !== entry.rssSignature);
+    }
     const success = ["ok", "partial", "not_modified"].includes(result.status);
     const retryAfter = result.retryAt ? iso(result.retryAt) : null;
     const persistence = await store.persistSmnV3Cycle(db, lease, {
       snapshot,
-      documentResults: result.documentResults || [],
+      documentResults,
       source: {
         status: result.status === "cooldown" ? "cooldown" : success ? "available" : "unavailable",
         success, revalidated: success, changed: applied.changed, retryAfter,
         error: success ? null : result.status,
         etag: result.indexMetadata?.etag, lastModified: result.indexMetadata?.lastModified,
-        origin: new URL(sourceUrl).hostname
+        origin, updateStateRetryAfter: !useIfrc
       },
-      coverageStatus: result.deferred > 0 || result.status !== "ok" && result.status !== "not_modified" ? "partial" : "partial",
-      candidateCount: result.selection?.totalCurrent || 0,
-      pendingCount: result.deferred || 0,
+      coverageStatus: useIfrc ? result.coverageStatus : result.deferred > 0 || result.status !== "ok" && result.status !== "not_modified" ? "partial" : "partial",
+      candidateCount: useIfrc ? result.count || 0 : result.selection?.totalCurrent || 0,
+      pendingCount: useIfrc ? Math.max(0, Number(result.count || 0) - Number(result.documents?.length || 0)) : result.deferred || 0,
       replaceSnapshot: applied.changed > 0,
       now
     });
-    return { status: result.status, processed: result.documents?.length || 0, deferred: result.deferred || 0, requests: result.requests, persistence };
+    if (useIfrc) {
+      const relevant = (result.documents || []).filter((document) => document.infos?.some((info) => ["ema_confirmed", "municipality_partial", "municipality_full"].includes(info.coverageStatus)));
+      const current = relevant.flatMap((document) => document.infos || []).filter((info) => Number.isFinite(Date.parse(info.expires)) && Date.parse(info.expires) > now);
+      console.info("[smn-v3-ifrc]", JSON.stringify({
+        version: "1", at: iso(now), source: "ifrc_alert_hub", httpStatus: result.httpStatus ?? null,
+        graphqlStatus: result.graphqlStatus || "unknown", durationMs: result.durationMs ?? null,
+        responseBytes: result.responseBytes ?? null, received: result.count ?? 0, valid: result.documents?.length || 0,
+        changedDocuments: documentResults.length, relevant: relevant.length,
+        active: current.filter((info) => !Number.isFinite(Date.parse(info.onset)) || Date.parse(info.onset) <= now).length,
+        future: current.filter((info) => Number.isFinite(Date.parse(info.onset)) && Date.parse(info.onset) > now).length,
+        updates: (result.documents || []).filter((document) => document.msgType === "Update").length,
+        cancels: (result.documents || []).filter((document) => document.msgType === "Cancel").length,
+        inventory: result.inventoryStatus || "unknown", coverage: result.coverageStatus || "unknown",
+        cooldownUntil: retryAfter, persistedStatements: persistence.statements, persistedRows: persistence.rowsWritten
+      }));
+    }
+    return { status: result.status, processed: result.documents?.length || 0, deferred: result.deferred || 0, coverageStatus: useIfrc ? result.coverageStatus : "partial", requests: result.requests, persistence };
   } finally {
     await controls.releaseSmnV3Lease(db, lease, cycleNow()).catch(() => false);
   }

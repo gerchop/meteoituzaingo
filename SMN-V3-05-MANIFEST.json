@@ -1,0 +1,35 @@
+{
+  "stage": "SMN-V3-05-REV2",
+  "baselineCommit": "974d654eb158479ef45b9889c74296e33ac3d8e4",
+  "createdAt": "2026-12-21",
+  "productionMutations": false,
+  "selectedArchitecture": "ifrc-direct-from-worker-opt-in",
+  "productionFlagAdded": false,
+  "files": [
+    {"path":"cloudflare/src/smn-v3-ifrc.js","sha256":"D6E243C2728371CCA7FA085090B704A53C5102CF3F318250FC37AA393A406E79"},
+    {"path":"cloudflare/test/smn-v3-ifrc.test.mjs","sha256":"297FD5129E7D4CA3D5E5E68AA85885B2F22E40F83EC34C7E31083636D430C948"},
+    {"path":"cloudflare/test/fixtures/smn-v3/ifrc-buenos-aires-active-2026-12-21.json","sha256":"8B8F6370D91CAF086D90D00930D271EA25E8EA0C8019E09DDFE4249D5D2DA5CD","kind":"trimmed-real-evidence-fixture"},
+    {"path":"smn-collector/collector.py","sha256":"87502D1CAAA5CF7C9A78B686ACFBB834EED2C3BAC55143D8078E72A4D531B8D0"},
+    {"path":"smn-collector/README.md","sha256":"07273C830F3F7473D2312117AD224567E930E39A28271944F512E5CAE779CBBF"}
+  ],
+  "externalEvidence": [
+    {"path":"D:/Projects/MeteoItuzaingo/releases/SMN-V3-04-EVIDENCE/ifrc-buenos-aires-active-2026-12-21.json","sha256":"812C9AFAD978A253A3AF94BC8EF68225ACCD8671B4F14EAF8AF8F53ACF760188"}
+  ],
+  "validation": {
+    "ifrcLiveBoundedQuery": "PASS",
+    "ifrcLiveResult": {"status":"ok","count":1,"documents":1,"coverageStatus":"partial","inventoryStatus":"complete"},
+    "smnV3Suite": "PASS",
+    "fullNpmSuite": "PASS",
+    "pythonCollectorTests": "PASS",
+    "nodeSyntax": "PASS",
+    "gitDiffCheck": "PASS",
+    "wranglerDryRun": "PASS"
+  },
+  "unaccredited": [
+    "Cloudflare production egress to IFRC",
+    "real SMN Cancel observed through IFRC",
+    "completeness of IFRC admin1 tagging for every Ituzaingo alert",
+    "documented IFRC API quota or SLA",
+    "source-to-IFRC ingestion latency"
+  ]
+}

@@ -31,5 +31,16 @@ try {
   assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM smn_v3_alert_snapshot").first()).n, 1, "429 preserves known snapshot");
   assert.equal((await db.prepare("SELECT updated_at FROM smn_v3_alert_snapshot LIMIT 1").first()).updated_at, originalSnapshotStamp,
     "source failures update their checkpoint without rewriting the known snapshot");
+  const ifrcFixture = JSON.parse(await readFile(new URL("./fixtures/smn-v3/ifrc-buenos-aires-active-2026-12-21.json", import.meta.url), "utf8"));
+  const ifrcEnv = { ...env, SMN_V3_SOURCE_MODE: "ifrc", SMN_V3_INTERVAL_MINUTES: "20" };
+  const ifrcFirst = await ingestSmnV3(ifrcEnv, { now: now + 2 * 60 * 60 * 1000 + 21 * 60000, fetcher: async () => new Response(JSON.stringify(ifrcFixture), { status: 200 }) });
+  assert.equal(ifrcFirst.status, "ok", "the IFRC origin is not blocked by the preserved direct-SMN cooldown");
+  const directRetry = (await db.prepare("SELECT retry_after FROM smn_v3_source_state WHERE id=1").first()).retry_after;
+  const ifrcLimited = await ingestSmnV3(ifrcEnv, { now: now + 2 * 60 * 60 * 1000 + 42 * 60000, fetcher: async () => new Response("limited", { status: 429, headers: { "Retry-After": "3600" } }) });
+  assert.equal(ifrcLimited.status, "cooldown");
+  assert.equal((await db.prepare("SELECT retry_after FROM smn_v3_source_state WHERE id=1").first()).retry_after, directRetry,
+    "IFRC does not overwrite the legacy direct-SMN state cooldown");
+  const ifrcCooldown = await db.prepare("SELECT retry_after FROM smn_origin_control WHERE origin='alerthub-api.ifrc.org'").first();
+  assert.ok(ifrcCooldown?.retry_after); assert.notEqual(ifrcCooldown.retry_after, sharedCooldown.retry_after);
   console.log("SMN V3 ingestion Miniflare: PASS (full cycle, two-hour gate, cooldown and snapshot preservation)");
 } finally { await mf.dispose(); }

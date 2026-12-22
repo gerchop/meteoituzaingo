@@ -20,7 +20,8 @@
     "SMN_V2_SOURCE_ID": "smn-rss-annual",
     "SMN_V2_SOURCE_ACCREDITED": "true",
     "SMN_V3_ENABLED": "true",
-    "SMN_V3_INTERVAL_MINUTES": "120",
+    "SMN_V3_SOURCE_MODE": "ifrc",
+    "SMN_V3_INTERVAL_MINUTES": "20",
     "SMN_V3_CAP_LIMIT": "4"
   },
   "triggers": {
