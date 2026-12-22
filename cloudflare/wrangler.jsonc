@@ -22,7 +22,11 @@
     "SMN_V3_ENABLED": "true",
     "SMN_V3_SOURCE_MODE": "ifrc",
     "SMN_V3_INTERVAL_MINUTES": "20",
-    "SMN_V3_CAP_LIMIT": "4"
+    "SMN_V3_CAP_LIMIT": "4",
+    "SMN_V3_SAT_ENABLED": "false",
+    "SMN_V3_SAT_INTERVAL_MINUTES": "60",
+    "SMN_V3_SAT_CAP_LIMIT": "8",
+    "SMN_V3_SAT_DAILY_REQUEST_LIMIT": "216"
   },
   "triggers": {
     "crons": ["*/10 * * * *", "5,15,25,35,45,55 * * * *", "11 3 * * *", "27 3 * * *"]

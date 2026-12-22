@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.20.0 / Backend v1.22.0 - RC16-SMN-DUAL (candidato local)
+
+- Integra un descubridor SAT oficial opt-in sobre `ssl.smn.gob.ar/CAP/AR.php`, con selección territorial conservadora, caché condicional, progreso persistente, límites estrictos y respeto de `Retry-After`.
+- Mantiene ACP/IFRC y SAT como canales independientes: un fallo SAT no invalida alertas ACP vigentes ni convierte indisponibilidad en ausencia de alertas.
+- Agrega la migración aditiva `0025` para estado, métricas y progreso por canal; no modifica observaciones meteorológicas ni activa SAT por sí sola.
+- SAT queda desactivado por defecto. La prueba local acredita funcionalidad y límites de subrequests, pero no acredita todavía el presupuesto de CPU de Cloudflare Free; su activación requiere una prueba controlada autorizada en infraestructura real.
+
 ## Backend v1.21.0 - RC15-SMN-IFRC
 
 - Incorpora adquisiciÃ³n automÃ¡tica opt-in de alertas oficiales SMN normalizadas por IFRC Alert Hub, con procedencia estricta, geografÃ­a municipal, Alert/Update/Cancel, referencias, alertas futuras y vencimiento.

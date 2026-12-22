@@ -4,7 +4,7 @@ import { selectSmnIngestor } from "../src/smn-v2-dispatch.js";
 
 const index = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
 const config = await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8");
-assert.match(index, /selectSmnIngestor\(env, \{ legacy: ingestSmnAlerts, v2: ingestSmnV2, v3: ingestSmnV3 \}\)/);
+assert.match(index, /selectSmnIngestor\(env, \{ legacy: ingestSmnAlerts, v2: ingestSmnV2, v3: ingestSmnV3Dual \}\)/);
 assert.deepEqual(await selectSmnIngestor({ SMN_V2_ENABLED: "false", SMN_V3_ENABLED: "false" }, { legacy: () => "legacy", v2: () => "v2", v3: () => "v3" })(), { status: "disabled", processed: 0 });
 assert.match(index, /env\.SMN_V3_ENABLED === "true" && !smnV3ShouldRun\(event\.scheduledTime, env\)/);
 assert.equal((config.match(/"SMN_V3_SOURCE_MODE"\s*:\s*"(?:smn|ifrc)"/g) || []).length, 1, "exactly one V3 source mode is selected");

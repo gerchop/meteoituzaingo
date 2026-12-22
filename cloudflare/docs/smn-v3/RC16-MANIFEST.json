@@ -1,0 +1,41 @@
+{
+  "candidate": "RC16-SMN-DUAL",
+  "backendVersion": "1.22.0",
+  "productVersion": "1.20.0",
+  "frontendVersion": "1.20.0",
+  "baseCommit": "e679a7d",
+  "schemaCompatibility": "0001-0025",
+  "migration": "0025_add_smn_v3_channel_state.sql",
+  "satEnabledByDefault": false,
+  "providerRequestsExecutedDuringFinalValidation": 0,
+  "remoteD1QueriesExecuted": 0,
+  "bundleSha256": "44a12976e190483326a6b22570204d76d322eaa7a8cfc1063d2f7dd4bc393252",
+  "bundleBytes": 487576,
+  "bundleGzipKiBReportedByWrangler": 109.46,
+  "migrationSha256": "bf8cbab222b27492c24b9c870fdda8e3f2cc1b91f072e24022747ac04b7975d7",
+  "satInitialConfiguration": {
+    "enabled": false,
+    "intervalMinutes": 60,
+    "capLimit": 8,
+    "dailyReservedRequestLimit": 216
+  },
+  "tests": {
+    "fullSuite": "PASS",
+    "satDiscovery": "PASS",
+    "dualMiniflare": "PASS",
+    "migration": "PASS",
+    "syntax": "PASS",
+    "diffCheck": "PASS",
+    "wranglerDryRun": "PASS"
+  },
+  "production": {
+    "migrationApplied": true,
+    "preMigrationBookmark": "00008f49-0000000a-00005149-f59628aca6e5bed95201a955e4708e7f",
+    "compatibilityVersion": "089b8c08-9aa9-49e3-b012-57c3e62111ac",
+    "satProbeVersion": "170268b9-ea16-44b5-abbb-c63c8881b98c",
+    "finalVersion": "80c5ee87-1974-4163-8378-0a0213c31a17",
+    "satProbeOutcome": "provider_http_429",
+    "satFinalEnabled": false
+  },
+  "productionChanged": true
+}

@@ -38,6 +38,24 @@ export async function loadSmnV3SourceState(db, origin = "ssl.smn.gob.ar") {
     FROM (SELECT 1 AS id) seed LEFT JOIN smn_v3_source_state state ON state.id=seed.id`).bind(origin).first();
 }
 
+export async function loadSmnV3ChannelState(db, channel, origin) {
+  return db.prepare(`SELECT channel.*,
+    (SELECT retry_after FROM smn_origin_control WHERE origin=?) AS origin_retry_after
+    FROM (SELECT ? AS wanted) seed LEFT JOIN smn_v3_channel_state channel ON channel.channel=seed.wanted`)
+    .bind(origin, channel).first();
+}
+
+export async function reserveSmnV3SatRequests(db, lease, { date, requested, dailyLimit, now = Date.now() }) {
+  const stamp = iso(now);
+  const result = await db.prepare(`UPDATE smn_v3_channel_state SET
+    request_budget_date=?,requests_reserved=CASE WHEN request_budget_date=? THEN requests_reserved+? ELSE ? END,updated_at=?
+    WHERE channel='sat' AND ${GUARD}
+      AND (request_budget_date<>? OR request_budget_date IS NULL OR requests_reserved+?<=?)`)
+    .bind(date, date, requested, requested, stamp, lease.owner, lease.fence, stamp, date, requested, dailyLimit).run();
+  if (Number(result.meta?.changes || 0) !== 1) return null;
+  return db.prepare("SELECT request_budget_date AS date,requests_reserved AS reserved FROM smn_v3_channel_state WHERE channel='sat'").first();
+}
+
 export async function loadSmnV3Snapshot(db) {
   const snapshot = emptySnapshot();
   const [rows, state] = await Promise.all([
@@ -87,7 +105,7 @@ function guardedInsert(db, sql, values, lease, stamp) {
 
 export async function persistSmnV3Cycle(db, lease, {
   snapshot, documentResults = [], source, coverageStatus = "partial", candidateCount = 0,
-  pendingCount = 0, replaceSnapshot = true, now = Date.now()
+  pendingCount = 0, replaceSnapshot = true, channel = "primary", metrics = {}, indexCandidates, now = Date.now()
 }) {
   const stamp = iso(now);
   const statements = [db.prepare(`UPDATE smn_v3_source_state SET updated_at=updated_at WHERE id=1 AND lease_owner=? AND lease_fence=? AND lease_until>?`).bind(lease.owner, lease.fence, stamp)];
@@ -128,11 +146,23 @@ export async function persistSmnV3Cycle(db, lease, {
         WHERE origin=? AND ${GUARD}`).bind(stamp, source.origin, lease.owner, lease.fence, stamp));
     }
   }
-  statements.push(db.prepare(`UPDATE smn_v3_source_state SET generation=?,source_status=?,coverage_status=?,etag=COALESCE(?,etag),last_modified=COALESCE(?,last_modified),retry_after=CASE WHEN ? THEN ? ELSE retry_after END,last_attempt_at=?,last_revalidated_at=CASE WHEN ? THEN ? ELSE last_revalidated_at END,last_success_at=CASE WHEN ? THEN ? ELSE last_success_at END,last_useful_sync_at=CASE WHEN ?>0 THEN ? ELSE last_useful_sync_at END,last_error_code=?,current_candidate_count=?,current_pending_count=?,updated_at=? WHERE id=1 AND lease_owner=? AND lease_fence=? AND lease_until>?`)
-    .bind(snapshot.generation, source.status, coverageStatus, source.etag || null, source.lastModified || null,
-      source.updateStateRetryAfter === false ? 0 : 1, source.retryAfter || null,
-      stamp, source.revalidated ? 1 : 0, stamp, source.success ? 1 : 0, stamp, Number(source.changed || 0), stamp,
-      source.error || null, candidateCount, pendingCount, stamp, lease.owner, lease.fence, stamp));
+  if (channel === "primary") {
+    statements.push(db.prepare(`UPDATE smn_v3_source_state SET generation=?,source_status=?,coverage_status=?,etag=COALESCE(?,etag),last_modified=COALESCE(?,last_modified),retry_after=CASE WHEN ? THEN ? ELSE retry_after END,last_attempt_at=?,last_revalidated_at=CASE WHEN ? THEN ? ELSE last_revalidated_at END,last_success_at=CASE WHEN ? THEN ? ELSE last_success_at END,last_useful_sync_at=CASE WHEN ?>0 THEN ? ELSE last_useful_sync_at END,last_error_code=?,current_candidate_count=?,current_pending_count=?,updated_at=? WHERE id=1 AND lease_owner=? AND lease_fence=? AND lease_until>?`)
+      .bind(snapshot.generation, source.status, coverageStatus, source.etag || null, source.lastModified || null,
+        source.updateStateRetryAfter === false ? 0 : 1, source.retryAfter || null,
+        stamp, source.revalidated ? 1 : 0, stamp, source.success ? 1 : 0, stamp, Number(source.changed || 0), stamp,
+        source.error || null, candidateCount, pendingCount, stamp, lease.owner, lease.fence, stamp));
+  } else {
+    statements.push(db.prepare(`UPDATE smn_v3_source_state SET generation=?,updated_at=? WHERE id=1 AND lease_owner=? AND lease_fence=? AND lease_until>?`)
+      .bind(snapshot.generation, stamp, lease.owner, lease.fence, stamp));
+    statements.push(db.prepare(`INSERT INTO smn_v3_channel_state(channel,source_status,coverage_status,etag,last_modified,retry_after,last_attempt_at,last_revalidated_at,last_success_at,last_useful_sync_at,last_error_code,current_candidate_count,current_pending_count,requests_last_cycle,response_bytes_last_cycle,duration_ms_last_cycle,index_candidates_json,updated_at)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${GUARD}
+      ON CONFLICT(channel) DO UPDATE SET source_status=excluded.source_status,coverage_status=excluded.coverage_status,etag=COALESCE(excluded.etag,smn_v3_channel_state.etag),last_modified=COALESCE(excluded.last_modified,smn_v3_channel_state.last_modified),retry_after=excluded.retry_after,last_attempt_at=excluded.last_attempt_at,last_revalidated_at=CASE WHEN ? THEN excluded.last_revalidated_at ELSE smn_v3_channel_state.last_revalidated_at END,last_success_at=CASE WHEN ? THEN excluded.last_success_at ELSE smn_v3_channel_state.last_success_at END,last_useful_sync_at=CASE WHEN ?>0 THEN excluded.last_useful_sync_at ELSE smn_v3_channel_state.last_useful_sync_at END,last_error_code=excluded.last_error_code,current_candidate_count=excluded.current_candidate_count,current_pending_count=excluded.current_pending_count,requests_last_cycle=excluded.requests_last_cycle,response_bytes_last_cycle=excluded.response_bytes_last_cycle,duration_ms_last_cycle=excluded.duration_ms_last_cycle,index_candidates_json=COALESCE(excluded.index_candidates_json,smn_v3_channel_state.index_candidates_json),updated_at=excluded.updated_at`)
+      .bind(channel, source.status, coverageStatus, source.etag || null, source.lastModified || null, source.retryAfter || null,
+        stamp, stamp, stamp, stamp, source.error || null, candidateCount, pendingCount, Number(metrics.requests || 0),
+        Number(metrics.indexBytes || 0) + Number(metrics.capBytes || 0), Number(metrics.durationMs || 0), Array.isArray(indexCandidates) ? JSON.stringify(indexCandidates) : null, stamp,
+        lease.owner, lease.fence, stamp, source.revalidated ? 1 : 0, source.success ? 1 : 0, Number(source.changed || 0)));
+  }
   const results = await db.batch(statements);
   if (Number(results[0]?.meta?.changes || 0) !== 1 || Number(results.at(-1)?.meta?.changes || 0) !== 1) throw new Error("SMN_V3_LEASE_LOST");
   return { statements: statements.length, rowsWritten: results.reduce((sum, result) => sum + Number(result.meta?.changes || 0), 0) };

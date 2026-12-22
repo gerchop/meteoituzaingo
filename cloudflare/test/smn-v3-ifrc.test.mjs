@@ -9,7 +9,8 @@ assert.equal(parsed.coverageStatus, "partial");
 assert.equal(parsed.inventoryStatus, "complete");
 assert.equal(parsed.documents.length, 1);
 assert.equal(parsed.documents[0].infos[0].coverageStatus, "ema_confirmed");
-assert.equal(parsed.documents[0].infos[0].officialLevel, "naranja");
+assert.equal(parsed.documents[0].infos[0].productType, "acp");
+assert.equal(parsed.documents[0].infos[0].officialLevel, null, "ACP wording must not become a SAT color");
 assert.equal(parsed.documents[0].infos[0].event, "TORMENTAS FUERTES");
 
 const base = fixture.data.public.alerts.items[0];

@@ -1,4 +1,5 @@
 import { evaluateArea } from "./smn-v3-cap.js";
+import { projectSmnProduct } from "./smn-v3-product.js";
 
 export const IFRC_GRAPHQL_URL = "https://alerthub-api.ifrc.org/graphql/";
 export const IFRC_ARGENTINA_ID = "8";
@@ -13,7 +14,9 @@ export const IFRC_ACTIVE_ALERTS_QUERY = `query MeteoItuzaingoSmnAlerts($country:
         id identifier sender sent status statusDisplay msgType msgTypeDisplay scope references url
         infos {
           language event urgency urgencyDisplay severity severityDisplay certainty certaintyDisplay
-          effective onset expires headline description instruction
+          effective onset expires headline description instruction web category
+          eventCode
+          parameters { valueName value }
           areas { areaDesc polygons { value } circles { value } geocodes { valueName value } }
         }
       }
@@ -72,6 +75,7 @@ export function normalizeIfrcAlert(item, options = {}) {
     const coverage = areas.map((area) => evaluateArea(areaMarkup(area), options));
     const applicable = coverage.some((entry) => ["ema_confirmed", "municipality_partial", "municipality_full"].includes(entry.status));
     const indeterminate = !applicable && coverage.some((entry) => entry.status === "indeterminate");
+    const product = projectSmnProduct({ sourceUrl: item?.url, severity: capValue(info?.severity, info?.severityDisplay), urgency: capValue(info?.urgency, info?.urgencyDisplay), certainty: capValue(info?.certainty, info?.certaintyDisplay) });
     return {
       infoIndex, event: text(info?.event) || "Alerta meteorológica",
       severity: capValue(info?.severity, info?.severityDisplay) || null,
@@ -80,7 +84,13 @@ export function normalizeIfrcAlert(item, options = {}) {
       headline: text(info?.headline) || null, description: text(info?.description) || null,
       instruction: text(info?.instruction) || null, effective: text(info?.effective) || null,
       onset: text(info?.onset) || text(info?.effective) || text(item?.sent), expires: text(info?.expires) || null,
-      officialLevel: explicitOfficialLevel(info?.headline), areaDescriptions: areas.map((area) => text(area?.areaDesc)).filter(Boolean), coverage,
+      productType: product.productType,
+      officialLevel: product.productType === "acp" ? null : product.officialLevel || explicitOfficialLevel(info?.headline),
+      category: Array.isArray(info?.category) ? info.category.map(text).filter(Boolean) : [],
+      eventCodes: text(info?.eventCode) ? [{ name: null, value: text(info.eventCode) }] : [],
+      parameters: (info?.parameters || []).map((entry) => ({ name: text(entry?.valueName), value: text(entry?.value) })).filter((entry) => entry.name || entry.value),
+      web: text(info?.web) || null,
+      areaDescriptions: areas.map((area) => text(area?.areaDesc)).filter(Boolean), coverage,
       coverageStatus: applicable ? coverage.some((entry) => entry.status === "ema_confirmed") ? "ema_confirmed"
         : coverage.some((entry) => entry.status === "municipality_full") ? "municipality_full" : "municipality_partial"
         : indeterminate || areas.length === 0 ? "indeterminate" : "not_applicable"

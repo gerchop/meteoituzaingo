@@ -5,7 +5,7 @@ import { argentinaDate as socialDate, buildSocialForecast, ForecastAvailabilityE
 import { alertsResponse, ingestSmnAlerts } from "./smn-alerts.js";
 import { ingestSmnV2 } from "./smn-v2-ingestion.js";
 import { selectSmnAlertsReader, selectSmnIngestor } from "./smn-v2-dispatch.js";
-import { ingestSmnV3, smnV3ShouldRun } from "./smn-v3-ingestion.js";
+import { ingestSmnV3Dual, smnV3ShouldRun } from "./smn-v3-ingestion.js";
 import { alertsResponseV3 } from "./smn-v3-api.js";
 import { certifiedDailySummary } from "./certified-daily-summary.js";
 import { exactCertifiedStatistics } from "./certified-statistics.js";
@@ -512,7 +512,7 @@ async function route(request, env) {
   if (url.pathname.startsWith("/api/admin/weather-rollups/")) return weatherRollupAdmin(request, env, url);
   if (request.method === "GET" && url.pathname === "/api/version") return versionResponse(request, env);
   if (request.method === "GET" && url.pathname === "/api/current") return getCurrent(request, env);
-  if (request.method === "GET" && url.pathname === "/api/alerts") { try { const reader=selectSmnAlertsReader(env,{v2:alertsResponse,v3:alertsResponseV3}); const response=reader===alertsResponseV3?await reader(env.HISTORY_DB,Date.now(),{sourceMode:env.SMN_V3_SOURCE_MODE}):await reader(env.HISTORY_DB); return withCors(request, env, response); } catch (error) { console.error("[alerts] failure", error?.message || String(error)); return jsonResponse(request, env, { ok: false, alerts: [], error: "temporarily_unavailable" }, 503); } }
+  if (request.method === "GET" && url.pathname === "/api/alerts") { try { const reader=selectSmnAlertsReader(env,{v2:alertsResponse,v3:alertsResponseV3}); const response=reader===alertsResponseV3?await reader(env.HISTORY_DB,Date.now(),{sourceMode:env.SMN_V3_SOURCE_MODE,satEnabled:env.SMN_V3_SAT_ENABLED==="true"}):await reader(env.HISTORY_DB); return withCors(request, env, response); } catch (error) { console.error("[alerts] failure", error?.message || String(error)); return jsonResponse(request, env, { ok: false, alerts: [], error: "temporarily_unavailable" }, 503); } }
   if (request.method === "GET" && url.pathname === "/api/advisories") return advisoriesResponse(request, env);
   if (request.method === "GET" && ["/api/forecast/hourly", "/api/forecast/daily"].includes(url.pathname)) return getForecast(request, env, url);
   if (request.method === "GET" && url.pathname === "/api/history") return getHistory(request, env, url);
@@ -544,7 +544,7 @@ export default { async fetch(request, env, ctx) { try { const path=new URL(reque
     }
     if (event.cron === SMN_CRON) {
       if (env.SMN_V3_ENABLED === "true" && !smnV3ShouldRun(event.scheduledTime, env)) return;
-      const ingestion = selectSmnIngestor(env, { legacy: ingestSmnAlerts, v2: ingestSmnV2, v3: ingestSmnV3 });
+      const ingestion = selectSmnIngestor(env, { legacy: ingestSmnAlerts, v2: ingestSmnV2, v3: ingestSmnV3Dual });
       ctx.waitUntil(meteredD1(env.HISTORY_DB,'smn','scheduled',db=>ingestion(db===env.HISTORY_DB?env:{...env,HISTORY_DB:db})).catch((error) => console.error("Error de ingesta SMN:", error instanceof Error ? error.message : "error desconocido")));
       return;
     }
