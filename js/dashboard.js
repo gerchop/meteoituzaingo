@@ -58,7 +58,7 @@ function textoPorDefecto(numero, sufijo) { return numero === null || numero === 
 function numeroValido(numero) { return Number.isFinite(numero); }
 function humedadValida(humedad) { return Number.isFinite(humedad) && humedad >= 0 && humedad <= 100; }
 function vientoValido(viento) { return Number.isFinite(viento) && viento >= 0; }
-function formatoAlerta(fecha) { return fecha ? new Intl.DateTimeFormat("es-AR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Argentina/Buenos_Aires" }).format(new Date(fecha)) : "No informado"; }
+function formatoAlerta(fecha) { return fecha ? new Intl.DateTimeFormat("es-AR", { dateStyle: "short", timeStyle: "short", hour12: false, timeZone: "America/Argentina/Buenos_Aires" }).format(new Date(fecha)) : "No informado"; }
 function etiquetaSeveridadCap(severity) { return ({ Extreme: "Extrema", Severe: "Severa", Moderate: "Moderada", Minor: "Menor", Unknown: "No determinada" })[severity] || null; }
 function ayudaSeveridadCap() { return "La severidad CAP describe la intensidad del impacto indicada en el mensaje oficial. No equivale al nivel amarillo, naranja o rojo del Sistema de Alerta Temprana del SMN."; }
 function actualizarFranjaAvisosActivos() {
@@ -82,7 +82,116 @@ function actualizarFranjaAvisosActivos() {
   if (coverage === "partial") return { status: "partial", coverage, message: Array.isArray(data?.alerts) && data.alerts.length ? "Informaci\u00f3n oficial con cobertura parcial." : "Informaci\u00f3n oficial con cobertura parcial. No se detectaron alertas locales en la informaci\u00f3n recibida. Consult\u00e1 el SMN para confirmar." };
   return { status, coverage, message: "Sin alertas meteorol\u00f3gicas vigentes." };
 }
-async function cargarAlertasSmn() { const box = document.getElementById("smnAlerts"); if (!box) return; try { const response = await fetch(SMN_ALERTS_URL); const data = await response.json(); if (!response.ok || !data.ok || !Array.isArray(data.alerts)) throw new Error(); const source = estadoFuenteSmn(data); activeNoticeState.smn = data.alerts.length > 0; actualizarFranjaAvisosActivos(); if (!data.alerts.length) { box.textContent = source.message; return; } const articles = data.alerts.map((alert) => { const article = document.createElement("article"); const title = document.createElement("strong"); title.textContent = "ALERTA OFICIAL DEL SMN \u2014 " + alert.event; const severityLabel = etiquetaSeveridadCap(alert.severity); const severity = document.createElement("p"); if (severityLabel) { const label = document.createElement("strong"); label.textContent = "Severidad CAP: "; const value = document.createElement("span"); value.textContent = severityLabel; value.title = ayudaSeveridadCap(); value.setAttribute("aria-label", `Severidad CAP: ${severityLabel}. ${ayudaSeveridadCap()}`); severity.append(label, value); } const validity = document.createElement("p"); validity.textContent = `${alert.onset && Date.parse(alert.onset) > Date.now() ? "Vigente desde" : "Vigente hasta"}: ${formatoAlerta(alert.onset && Date.parse(alert.onset) > Date.now() ? alert.onset : alert.expires)}`; const description = document.createElement("p"); description.textContent = alert.description || alert.headline || "Alerta meteorol\u00f3gica oficial vigente."; article.append(title); if (severityLabel) article.append(severity); article.append(validity, description); if (alert.instructions) { const details = document.createElement("details"); const summary = document.createElement("summary"); summary.textContent = "Recomendaciones del SMN"; const instructions = document.createElement("p"); instructions.textContent = alert.instructions; details.append(summary, instructions); article.append(details); } const link = document.createElement("a"); link.href = alert.officialUrl; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = "Ver alerta oficial"; article.append(link); return article; }); if (source.status !== "available") { const note = document.createElement("p"); note.className = "advisory-help"; note.textContent = source.message; articles.unshift(note); } box.replaceChildren(...articles); } catch { activeNoticeState.smn = false; actualizarFranjaAvisosActivos(); box.textContent = "Informaci\u00f3n de alertas temporalmente no disponible."; } }
+function nombreProductoSmn(alert) {
+  if (alert?.productType === "sat") return `SISTEMA DE ALERTA TEMPRANA (SAT)${alert.officialLevel ? ` \u2014 NIVEL ${String(alert.officialLevel).toUpperCase()}` : ""}`;
+  if (alert?.productType === "acp") return "AVISO A CORTO PLAZO \u2014 SMN";
+  return "PRODUCTO OFICIAL SMN NO CLASIFICADO";
+}
+function lineasVigenciaSmn(alert) {
+  return [
+    alert?.onset ? `Inicio: ${formatoAlerta(alert.onset)}` : null,
+    alert?.expires ? `Vencimiento: ${formatoAlerta(alert.expires)}` : null
+  ].filter(Boolean);
+}
+function alcanceGeograficoSmn(alert) {
+  return ({
+    municipality_full: "Partido de Ituzaing\u00f3 (cobertura municipal verificada)",
+    municipality_partial: "Parte del partido de Ituzaing\u00f3",
+    ema_confirmed: "Ubicaci\u00f3n de la estaci\u00f3n en Ituzaing\u00f3"
+  })[alert?.geographicEvidence] || "Alcance local verificado por la geometr\u00eda oficial disponible";
+}
+function estadoCanalSmn(data, channelName) {
+  const channel = data?.channels?.[channelName];
+  const enabled = channel ? channel.enabled !== false : channelName === "acp";
+  const status = ["available", "stale", "unavailable", "disabled", "cooldown"].includes(channel?.status)
+    ? channel.status : channelName === "acp" ? estadoFuenteSmn(data).status : "unavailable";
+  const coverage = channel?.coverage || (channelName === "acp" ? data?.coverage?.status : "unknown") || "unknown";
+  return { enabled, status: enabled ? status : "disabled", coverage };
+}
+function mensajeCanalSmn(channelName, channel, hasAlerts) {
+  if (channelName === "sat" && ["disabled", "unavailable"].includes(channel.status)) {
+    return "Informaci\u00f3n de alertas SAT no disponible. No se pudo verificar el estado de las alertas oficiales para Ituzaing\u00f3.";
+  }
+  if (channel.status === "disabled" || channel.status === "unavailable") {
+    return hasAlerts ? "La fuente no est\u00e1 disponible; se conservan s\u00f3lo documentos oficiales conocidos que contin\u00faan vigentes." : "Informaci\u00f3n de avisos ACP no disponible.";
+  }
+  if (["stale", "cooldown"].includes(channel.status)) {
+    return hasAlerts ? "No se pudo verificar una actualizaci\u00f3n reciente; se muestran s\u00f3lo documentos conocidos que contin\u00faan vigentes." : "No se pudo verificar si existen documentos oficiales vigentes.";
+  }
+  if (channel.coverage !== "verified") {
+    return hasAlerts ? "Informaci\u00f3n oficial con cobertura parcial." : "Cobertura parcial: no se puede confirmar la ausencia de documentos oficiales.";
+  }
+  return channelName === "sat" ? "No se registran alertas SAT vigentes para Ituzaing\u00f3." : "No se registran avisos ACP vigentes para Ituzaing\u00f3.";
+}
+function crearProductoSmn(alert, distributor) {
+  const article = document.createElement("article");
+  const level = alert.productType === "sat" && ["amarillo", "naranja", "rojo"].includes(alert.officialLevel) ? alert.officialLevel : null;
+  article.className = `smn-product smn-product--${alert.productType || "unknown"}${level ? ` smn-product--${level}` : ""}`;
+  const family = document.createElement("span"); family.className = "smn-product-family"; family.textContent = nombreProductoSmn({ ...alert, officialLevel: level });
+  const title = document.createElement("strong"); title.className = "smn-product-title"; title.textContent = alert.event || alert.headline || "Informaci\u00f3n meteorol\u00f3gica oficial";
+  const state = document.createElement("span"); state.className = "smn-product-state"; state.textContent = alert.onset && Date.parse(alert.onset) > Date.now() ? "Pr\u00f3xima" : "Vigente";
+  const emitted = document.createElement("p"); emitted.className = "smn-product-issued"; emitted.textContent = `Emisi\u00f3n: ${formatoAlerta(alert.sent)}`;
+  const validity = document.createElement("p"); validity.className = "smn-product-validity"; validity.textContent = lineasVigenciaSmn(alert).join(" \u00b7 ") || "Vigencia no informada";
+  const description = document.createElement("p"); description.className = "smn-product-description"; description.textContent = alert.description || alert.headline || "Informaci\u00f3n meteorol\u00f3gica oficial vigente.";
+  const geography = document.createElement("p"); geography.className = "smn-product-geography"; geography.textContent = `Alcance: ${alcanceGeograficoSmn(alert)}`;
+  article.append(family, title, state, emitted, validity, description, geography);
+  const instructionsText = alert.instructions || alert.instruction;
+  if (instructionsText) {
+    const details = document.createElement("details"); const summary = document.createElement("summary"); summary.textContent = "Recomendaciones oficiales";
+    const instructions = document.createElement("p"); instructions.textContent = instructionsText; details.append(summary, instructions); article.append(details);
+  }
+  const attribution = document.createElement("p"); attribution.className = "smn-product-attribution";
+  attribution.textContent = alert.productType === "acp" && distributor?.name
+    ? `Emisor: Servicio Meteorol\u00f3gico Nacional \u00b7 Distribuidor: ${distributor.name}`
+    : "Emisor: Servicio Meteorol\u00f3gico Nacional";
+  article.append(attribution);
+  const link = document.createElement("a"); link.href = alert.officialUrl || "https://www.smn.gob.ar/alertas"; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = "Ver informaci\u00f3n oficial"; article.append(link);
+  return article;
+}
+function crearCanalSmn(data, channelName, alerts) {
+  const channel = estadoCanalSmn(data, channelName);
+  const section = document.createElement("section"); section.className = `smn-channel smn-channel--${channelName}`;
+  const heading = document.createElement("div"); heading.className = "smn-channel-heading";
+  const title = document.createElement("h3"); title.textContent = channelName === "sat" ? "Sistema de Alerta Temprana (SAT)" : "Avisos a Corto Plazo (ACP)";
+  const badge = document.createElement("span"); badge.className = `smn-channel-badge smn-channel-badge--${channel.status}`;
+  badge.textContent = channel.status === "available" ? "Fuente disponible" : channel.status === "stale" ? "Actualizaci\u00f3n pendiente" : "No verificable";
+  heading.append(title, badge); section.append(heading);
+  const note = document.createElement("p"); note.className = "smn-channel-note"; note.textContent = mensajeCanalSmn(channelName, channel, alerts.length > 0); section.append(note);
+  const list = document.createElement("div"); list.className = "smn-product-list";
+  for (const alert of alerts) list.append(crearProductoSmn(alert, data?.source?.distributor));
+  section.append(list);
+  if (channelName === "sat" && !alerts.length) {
+    const link = document.createElement("a"); link.className = "smn-map-link"; link.href = "https://www.smn.gob.ar/alertas"; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = "Consultar el mapa oficial de alertas SAT"; section.append(link);
+  }
+  return section;
+}
+function alertasSmnVigentes(alerts, now = Date.now()) {
+  return alerts.filter((alert) => Number.isFinite(Date.parse(alert?.expires)) && Date.parse(alert.expires) > now);
+}
+async function cargarAlertasSmn() {
+  const box = document.getElementById("smnAlerts"); if (!box) return;
+  try {
+    const response = await fetch(SMN_ALERTS_URL); const data = await response.json();
+    if (!response.ok || !data.ok || !Array.isArray(data.alerts)) throw new Error("SMN_ALERTS_UNAVAILABLE");
+    const alerts = alertasSmnVigentes(data.alerts);
+    const sat = alerts.filter((alert) => alert.productType === "sat");
+    const acp = alerts.filter((alert) => alert.productType === "acp");
+    const unknown = alerts.filter((alert) => !["sat", "acp"].includes(alert.productType));
+    activeNoticeState.smn = alerts.length > 0; actualizarFranjaAvisosActivos();
+    const children = [crearCanalSmn(data, "sat", sat), crearCanalSmn(data, "acp", acp)];
+    if (unknown.length) {
+      const note = document.createElement("p"); note.className = "smn-unclassified-note";
+      note.textContent = "Existe informaci\u00f3n oficial que no pudo clasificarse con seguridad como SAT o ACP; no se presenta como alerta SAT."; children.push(note);
+    }
+    box.replaceChildren(...children);
+  } catch {
+    activeNoticeState.smn = false; actualizarFranjaAvisosActivos();
+    box.replaceChildren(
+      crearCanalSmn({ channels: { sat: { enabled: false, status: "unavailable" } } }, "sat", []),
+      crearCanalSmn({ channels: { acp: { enabled: true, status: "unavailable" } } }, "acp", [])
+    );
+  }
+}
 
 
 function textoAvisoCategoria(category) { return category === "attention" ? "Atención local" : "Información local"; }

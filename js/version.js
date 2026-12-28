@@ -1,10 +1,10 @@
 (function () {
   "use strict";
   const VERSION = Object.freeze({
-    product: "1.19.0",
-    frontend: "1.19.0",
-    releaseDate: "2026-12-07",
-    buildId: "frontend-1.19.0-20261207",
+    product: "1.20.0",
+    frontend: "1.20.0",
+    releaseDate: "2026-12-22",
+    buildId: "frontend-1.20.0-20261222",
     backendUrl: "https://meteoituzaingo-history.meteoituzaingo.workers.dev/api/version"
   });
   let backendPromise;

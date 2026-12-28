@@ -39,11 +39,34 @@ assert.equal(
 assert.equal(context.estadoFuenteSmn({ sourceStatus: "unavailable" }).status, "unavailable");
 assert.equal(context.estadoFuenteSmn({ sourceStatus: "unavailable" }).message, "Servicio de alertas temporalmente no disponible.");
 
-assert.match(source.slice(end, end + 5000), /Date\.parse\(alert\.onset\) > Date\.now\(\) \? "Vigente desde" : "Vigente hasta"/,
-  "el frontend distingue alertas futuras de alertas vigentes");
-assert.match(source.slice(end, end + 5000), /if \(source\.status !== "available"\)/,
-  "una alerta conocida se renderiza junto con el aviso de fuente stale");
-assert.doesNotMatch(source.slice(end, end + 5000), /geographicEvidence.*ema|ema.*geographicEvidence/i,
-  "la cobertura municipal parcial no se presenta como confirmaciÃ³n puntual de la EMA");
+assert.deepEqual(
+  JSON.parse(JSON.stringify(context.estadoCanalSmn({ channels: { sat: { enabled: false, status: "disabled", coverage: "unknown" } } }, "sat"))),
+  { enabled: false, status: "disabled", coverage: "unknown" }
+);
+assert.match(context.mensajeCanalSmn("sat", { status: "disabled", coverage: "unknown" }, false), /SAT no disponible/);
+assert.match(context.mensajeCanalSmn("sat", { status: "disabled", coverage: "unknown" }, false), /No se pudo verificar/);
+assert.match(context.mensajeCanalSmn("acp", { status: "stale", coverage: "partial" }, true), /documentos conocidos/);
+assert.match(context.mensajeCanalSmn("acp", { status: "available", coverage: "partial" }, false), /no se puede confirmar la ausencia/i);
+assert.equal(context.nombreProductoSmn({ productType: "acp", severity: "Extreme" }), "AVISO A CORTO PLAZO \u2014 SMN");
+assert.match(context.nombreProductoSmn({ productType: "sat", officialLevel: "amarillo" }), /NIVEL AMARILLO/);
+assert.doesNotMatch(context.nombreProductoSmn({ productType: "acp", severity: "Extreme" }), /amarillo|naranja|rojo/i);
+assert.equal(context.alertasSmnVigentes([{ expires: "2026-12-21T12:00:00Z" }, { expires: "2026-12-22T12:00:00Z" }], Date.parse("2026-12-22T00:00:00Z")).length, 1);
+
+assert.match(source, /function nombreProductoSmn/,
+  "el frontend distingue SAT, ACP y productos oficiales no identificados");
+assert.match(source, /Inicio:.*Vencimiento:/s,
+  "el frontend muestra inicio y vencimiento acreditados de forma independiente");
+assert.match(source, /hour12: false/,
+  "las fechas de alertas se presentan en hora ART con formato de 24 horas");
+assert.match(source, /AVISO A CORTO PLAZO/,
+  "ACP se identifica sin reutilizar el rotulo SAT");
+assert.match(source, /Emisor: Servicio Meteorol\\u00f3gico Nacional/,
+  "ACP conserva emisor y distribuidor como conceptos separados");
+assert.match(source, /mensajeCanalSmn\(channelName, channel, alerts\.length > 0\)/,
+  "una alerta conocida se renderiza junto con el estado degradado de su fuente");
+assert.match(source, /alertasSmnVigentes/,
+  "los documentos vencidos se filtran localmente antes de renderizar");
+assert.doesNotMatch(source, /productType === "acp"[^\n]{0,180}officialLevel/,
+  "ACP no deriva nivel SAT desde severidad CAP");
 
 console.log("smn alerts frontend tests: OK (CAP catalog, source freshness and coverage separation)");
